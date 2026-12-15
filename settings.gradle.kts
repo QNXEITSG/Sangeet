@@ -9,7 +9,7 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
 
     repositories {
         google()
@@ -26,6 +26,7 @@ dependencyResolutionManagement {
 rootProject.name = "Sangeet"
 include(":app")
 include(":desktop")
+include(":web")
 include(":innertube")
 include(":kugou")
 include(":lrclib")

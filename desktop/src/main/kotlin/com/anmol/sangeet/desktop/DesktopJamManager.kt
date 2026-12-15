@@ -200,53 +200,74 @@ class DesktopJamManager(
         leave()
         _status.value = DesktopJamStatus.Connecting("Creating Jam room...")
         job = scope.launch(Dispatchers.IO) {
-            runCatching {
-                val resp = client.post("$ONLINE_BASE_URL/together/sessions") {
-                    header("Authorization", "Bearer $HOST_TOKEN")
-                    contentType(ContentType.Application.Json)
-                    setBody(json.encodeToString(CreateReq.serializer(), CreateReq(displayName, JamRoomSettings())))
-                }
-                if (resp.status.value !in 200..299) {
-                    throw IllegalStateException("Server error HTTP ${resp.status.value}")
-                }
-                val created = json.decodeFromString(CreateResp.serializer(), resp.bodyAsText())
-                activeHostSessionId = created.sessionId
-                _status.value = DesktopJamStatus.Hosting(created.code, emptyList())
+            var created: CreateResp? = null
+            var attempt = 0
+            while (attempt < 5) {
+                try {
+                    val sessionInfo = created ?: run {
+                        val resp = client.post("$ONLINE_BASE_URL/together/sessions") {
+                            header("Authorization", "Bearer $HOST_TOKEN")
+                            contentType(ContentType.Application.Json)
+                            setBody(json.encodeToString(CreateReq.serializer(), CreateReq(displayName, JamRoomSettings())))
+                        }
+                        if (resp.status.value !in 200..299) {
+                            throw IllegalStateException("Server error HTTP ${resp.status.value}")
+                        }
+                        json.decodeFromString(CreateResp.serializer(), resp.bodyAsText()).also {
+                            created = it
+                            activeHostSessionId = it.sessionId
+                        }
+                    }
 
-                client.webSocket(
-                    urlString = created.wsUrl,
-                    request = { header("Authorization", "Bearer $HOST_TOKEN") },
-                ) {
-                    activeSession = this
-                    send(
-                        json.encodeToString(
-                            JamMessage.serializer(),
-                            JamClientHello(PROTOCOL_VERSION, created.sessionId, created.hostKey, clientId, displayName),
-                        ),
-                    )
-                    val broadcastJob = launch {
-                        while (true) {
-                            provideHostState()?.copy(
-                                sessionId = created.sessionId,
-                                sentAtElapsedRealtimeMs = System.currentTimeMillis(),
-                            )?.let { state ->
-                                runCatching {
-                                    send(json.encodeToString(JamMessage.serializer(), JamRoomStateMessage(state)))
+                    client.webSocket(
+                        urlString = sessionInfo.wsUrl,
+                        request = { header("Authorization", "Bearer $HOST_TOKEN") },
+                    ) {
+                        activeSession = this
+                        attempt = 0
+                        _status.value = DesktopJamStatus.Hosting(sessionInfo.code, emptyList())
+                        send(
+                            json.encodeToString(
+                                JamMessage.serializer(),
+                                JamClientHello(PROTOCOL_VERSION, sessionInfo.sessionId, sessionInfo.hostKey, clientId, displayName),
+                            ),
+                        )
+                        val broadcastJob = launch {
+                            while (true) {
+                                provideHostState()?.copy(
+                                    sessionId = sessionInfo.sessionId,
+                                    sentAtElapsedRealtimeMs = System.currentTimeMillis(),
+                                )?.let { state ->
+                                    runCatching {
+                                        send(json.encodeToString(JamMessage.serializer(), JamRoomStateMessage(state)))
+                                    }
                                 }
+                                delay(750L)
                             }
-                            delay(750L)
+                        }
+                        try {
+                            for (frame in incoming) {
+                                // Keep reading to keep WS alive
+                            }
+                        } finally {
+                            broadcastJob.cancel()
                         }
                     }
-                    try {
-                        for (frame in incoming) {
-                            // Keep reading to keep WS alive
-                        }
-                    } finally {
-                        broadcastJob.cancel()
+                    // WebSocket closed cleanly or dropped; attempt reconnect
+                    attempt += 1
+                    val backoff = (1000L * (1 shl (attempt - 1))).coerceAtMost(15000L)
+                    _status.value = DesktopJamStatus.Connecting("Reconnecting host ($attempt/5)...")
+                    delay(backoff)
+                } catch (t: Throwable) {
+                    attempt += 1
+                    if (attempt >= 5) {
+                        _status.value = DesktopJamStatus.Error("Host failed: ${t.message ?: "Network error"}")
+                        return@launch
                     }
+                    val backoff = (1000L * (1 shl (attempt - 1))).coerceAtMost(15000L)
+                    _status.value = DesktopJamStatus.Connecting("Reconnecting host ($attempt/5)...")
+                    delay(backoff)
                 }
-            }.onFailure { t ->
-                _status.value = DesktopJamStatus.Error("Host failed: ${t.message ?: "Network error"}")
             }
         }
     }

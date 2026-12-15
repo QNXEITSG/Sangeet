@@ -86,9 +86,20 @@ class App : Application(), SingletonImageLoader.Factory {
         }
         PreferenceStore.start(this)
         Timber.plant(Timber.DebugTree())
+        val errorReporter = com.anmol.echofy.shared.errors.ErrorReporter(
+            sinks = listOf(
+                com.anmol.echofy.shared.errors.RotatingFileErrorSink(
+                    logDir = java.io.File(filesDir, "logs"),
+                ),
+            ),
+        )
+        com.anmol.echofy.shared.errors.GlobalErrorHandler(reporter = errorReporter).install()
+
         try {
             Timber.plant(com.anmol.echofy.utils.GlobalLogTree())
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            errorReporter.capture(e, mapOf("phase" to "App.onCreate.GlobalLogTree"))
+        }
 
         initializeCriticalSync()
         initializeDeferredAsync()

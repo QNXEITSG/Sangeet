@@ -132,7 +132,7 @@ private fun SangeetDesktopApp() {
                         val targetIdx = remote.currentIndex.coerceIn(0, newTracks.lastIndex)
                         currentIndex = targetIdx
                         player.playTrack(newTracks[targetIdx].id, remote.positionMs, remote.isPlaying)
-                    } else if (newTracks.isNotEmpty()) {
+                    } else if (newTracks.isNotEmpty() && queue.isNotEmpty()) {
                         val targetIdx = remote.currentIndex.coerceIn(0, queue.lastIndex)
                         if (targetIdx != currentIndex) {
                             currentIndex = targetIdx
@@ -141,7 +141,7 @@ private fun SangeetDesktopApp() {
                             if (remote.isPlaying && !player.isPlaying.value) player.play()
                             if (!remote.isPlaying && player.isPlaying.value) player.pause()
                             val drift = kotlin.math.abs(player.positionMs.value - remote.positionMs)
-                            if (drift > 3500L) player.seekTo(remote.positionMs)
+                            if (drift > 1500L) player.seekTo(remote.positionMs)
                         }
                     }
                 }
