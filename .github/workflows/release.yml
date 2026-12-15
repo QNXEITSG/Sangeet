@@ -123,7 +123,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
           if [ -n "$VERCEL_TOKEN" ]; then
-            LIVE_URL=$(npx --yes vercel@latest deploy web/build/dist/js/productionExecutable --prod --yes --token="$VERCEL_TOKEN" | tail -n 1 | tr -d '\r')
+            LIVE_URL=$(npx --yes vercel@latest deploy . --prod --yes --token="$VERCEL_TOKEN" | tail -n 1 | tr -d '\r')
             echo "live_url=$LIVE_URL" >> "$GITHUB_OUTPUT"
             echo "$LIVE_URL" > dist/vercel-url.txt
             printf "[InternetShortcut]\r\nURL=%s\r\n" "$LIVE_URL" > dist/Sangeet-Web.url

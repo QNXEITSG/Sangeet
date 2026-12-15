@@ -1,11 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "./gradlew :web:jsBrowserDistribution --no-daemon",
+  "buildCommand": "true",
   "ignoreCommand": "exit 0",
   "outputDirectory": "web/build/dist/js/productionExecutable",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ],
