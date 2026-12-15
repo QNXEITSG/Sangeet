@@ -109,9 +109,14 @@ export default async function handler(req, res) {
           ...(data?.streamingData?.adaptiveFormats || []),
           ...(data?.streamingData?.formats || []),
         ];
-        const audio = formats
-          .filter((f) => typeof f.mimeType === "string" && f.mimeType.startsWith("audio/") && f.url)
+        const audioFormats = formats.filter(
+          (f) => typeof f.mimeType === "string" && f.mimeType.startsWith("audio/") && f.url,
+        );
+        const mp4Audio = audioFormats
+          .filter((f) => f.mimeType.startsWith("audio/mp4"))
           .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+        const audio =
+          mp4Audio || audioFormats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
 
         if (audio?.url) {
           return res.status(200).json({
@@ -119,6 +124,7 @@ export default async function handler(req, res) {
             url: audio.url,
             mimeType: audio.mimeType,
             source: client.clientName,
+            embedUrl: `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&enablejsapi=1`,
           });
         }
         diagnostics.push(`${client.clientName}:${status || "NO_URL"}`);

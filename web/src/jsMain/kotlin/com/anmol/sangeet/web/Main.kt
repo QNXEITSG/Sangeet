@@ -1,12 +1,15 @@
 package com.anmol.sangeet.web
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,21 +21,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,19 +57,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeViewport
+import kotlin.math.abs
 import kotlinx.browser.document
+import kotlinx.browser.localStorage
 import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.skia.Image as SkiaImage
+import org.khronos.webgl.Int8Array
 import org.w3c.dom.Audio
+import org.w3c.dom.HTMLIFrameElement
 
 private enum class WebRoute(val label: String) {
     Home("Home"),
@@ -78,10 +100,55 @@ private sealed interface WebFeedState {
     data class Error(val message: String) : WebFeedState
 }
 
+private data class StreamTarget(
+    val directUrl: String?,
+    val embedUrl: String?,
+)
+
+private val HOME_MOOD_CHIPS = listOf(
+    "Top Global Hits" to "Top Hits",
+    "Bollywood Romantic Hits" to "Bollywood",
+    "Chill Lo-Fi Beats" to "Lo-Fi",
+    "Workout Motivation Music" to "Workout",
+    "Indie Acoustic" to "Indie",
+    "90s Hindi Classics" to "90s Classics",
+)
+
+private const val LIKED_STORAGE_KEY = "sangeet_web_liked_v1"
+private const val RECENT_STORAGE_KEY = "sangeet_web_recent_v1"
+
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
     ComposeViewport(document.body!!) {
         SangeetWebApp()
+    }
+}
+
+private external fun encodeURIComponent(str: String): String
+
+private fun loadStoredItems(key: String): List<WebMediaItem> = runCatching {
+    val raw = localStorage.getItem(key) ?: return emptyList()
+    val arr = JSON.parse<Array<dynamic>>(raw)
+    arr.mapNotNull { item ->
+        val id = item.id as? String ?: return@mapNotNull null
+        val title = item.title as? String ?: return@mapNotNull null
+        val subtitle = (item.subtitle as? String).orEmpty().ifBlank { "YouTube Music" }
+        val thumb = item.thumbnailUrl as? String
+        WebMediaItem(id, title, subtitle, thumb)
+    }
+}.getOrElse { emptyList() }
+
+private fun saveStoredItems(key: String, items: List<WebMediaItem>) {
+    runCatching {
+        val jsArray = items.map { item ->
+            val obj: dynamic = js("({})")
+            obj.id = item.id
+            obj.title = item.title
+            obj.subtitle = item.subtitle
+            obj.thumbnailUrl = item.thumbnailUrl
+            obj
+        }.toTypedArray()
+        localStorage.setItem(key, JSON.stringify(jsArray))
     }
 }
 
@@ -103,11 +170,6 @@ private suspend fun fetchTracksFromApi(query: String): Result<List<WebMediaItem>
     }
 }
 
-private sealed interface StreamTarget {
-    data class DirectAudio(val url: String) : StreamTarget
-    data class EmbedPlayer(val embedUrl: String) : StreamTarget
-}
-
 private suspend fun fetchStreamTarget(videoId: String): Result<StreamTarget> = runCatching {
     val encoded = encodeURIComponent(videoId.trim())
     val resp = window.fetch("/api/stream?id=$encoded").await()
@@ -117,15 +179,84 @@ private suspend fun fetchStreamTarget(videoId: String): Result<StreamTarget> = r
     val text = resp.text().await()
     val parsed = JSON.parse<dynamic>(text)
     val directUrl = (parsed.url as? String)?.takeIf { it.isNotBlank() }
-    if (directUrl != null) {
-        return@runCatching StreamTarget.DirectAudio(directUrl)
-    }
     val embedUrl = (parsed.embedUrl as? String)?.takeIf { it.isNotBlank() }
-        ?: throw IllegalStateException("No playable stream")
-    StreamTarget.EmbedPlayer(embedUrl)
+    if (directUrl == null && embedUrl == null) {
+        throw IllegalStateException("No playable stream")
+    }
+    StreamTarget(directUrl = directUrl, embedUrl = embedUrl)
 }
 
-private external fun encodeURIComponent(str: String): String
+private suspend fun fetchBitmap(url: String): ImageBitmap? = runCatching {
+    val resp = window.fetch(url).await()
+    if (!resp.ok) return null
+    val buffer = resp.arrayBuffer().await()
+    val int8 = Int8Array(buffer)
+    val bytes = ByteArray(int8.length) { idx -> int8.asDynamic()[idx] as Byte }
+    SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+}.getOrNull()
+
+private fun formatDuration(seconds: Double): String {
+    if (!seconds.isFinite() || seconds < 0.0) return "0:00"
+    val total = seconds.toInt()
+    val m = total / 60
+    val s = total % 60
+    return "$m:${s.toString().padStart(2, '0')}"
+}
+
+private fun fallbackGradientFor(seed: String): List<Color> {
+    val palettes = listOf(
+        listOf(Color(0xFF1DB954), Color(0xFF123524)),
+        listOf(Color(0xFF3B82F6), Color(0xFF1E293B)),
+        listOf(Color(0xFFEC4899), Color(0xFF4A1D3D)),
+        listOf(Color(0xFFF59E0B), Color(0xFF451A03)),
+        listOf(Color(0xFF8B5CF6), Color(0xFF2E1065)),
+    )
+    return palettes[abs(seed.hashCode()) % palettes.size]
+}
+
+@Composable
+private fun SafeWebArt(
+    title: String,
+    thumbnailUrl: String?,
+    bitmapCache: MutableMap<String, ImageBitmap?>,
+    modifier: Modifier = Modifier,
+) {
+    var bitmap by remember(thumbnailUrl) { mutableStateOf(thumbnailUrl?.let { bitmapCache[it] }) }
+
+    LaunchedEffect(thumbnailUrl) {
+        if (thumbnailUrl != null && !bitmapCache.containsKey(thumbnailUrl)) {
+            val loaded = fetchBitmap(thumbnailUrl)
+            bitmapCache[thumbnailUrl] = loaded
+            bitmap = loaded
+        } else if (thumbnailUrl != null) {
+            bitmap = bitmapCache[thumbnailUrl]
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Brush.linearGradient(fallbackGradientFor(title))),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = bitmap
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = title.take(1).uppercase(),
+                color = Color.White,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
 
 @Composable
 private fun SangeetWebApp() {
@@ -140,24 +271,176 @@ private fun SangeetWebApp() {
     MaterialTheme(colorScheme = colorScheme) {
         val scope = rememberCoroutineScope()
         val audioPlayer = remember { Audio() }
+        val bitmapCache = remember { mutableStateMapOf<String, ImageBitmap?>() }
 
         var currentRoute by remember { mutableStateOf(WebRoute.Home) }
+        var selectedMoodQuery by remember { mutableStateOf(HOME_MOOD_CHIPS.first().first) }
         var searchQuery by remember { mutableStateOf("") }
         var refreshEpoch by remember { mutableIntStateOf(0) }
         var feedState by remember { mutableStateOf<WebFeedState>(WebFeedState.Loading) }
 
+        var queue by remember { mutableStateOf<List<WebMediaItem>>(emptyList()) }
         var activeTrack by remember { mutableStateOf<WebMediaItem?>(null) }
+        var currentEmbedUrl by remember { mutableStateOf<String?>(null) }
+        var usingEmbedFallback by remember { mutableStateOf(false) }
+
         var isPlaying by remember { mutableStateOf(false) }
         var isResolvingAudio by remember { mutableStateOf(false) }
         var playbackError by remember { mutableStateOf<String?>(null) }
+        var currentTimeSec by remember { mutableDoubleStateOf(0.0) }
+        var durationSec by remember { mutableDoubleStateOf(0.0) }
+        var volume by remember { mutableFloatStateOf(0.85f) }
 
-        LaunchedEffect(searchQuery, refreshEpoch) {
+        var likedItems by remember { mutableStateOf(loadStoredItems(LIKED_STORAGE_KEY)) }
+        var recentItems by remember { mutableStateOf(loadStoredItems(RECENT_STORAGE_KEY)) }
+        var jamRoomCode by remember { mutableStateOf("") }
+        var jamStatusText by remember { mutableStateOf("Not connected") }
+
+        fun clearEmbedFrame() {
+            document.getElementById("sangeet-embed-player")?.remove()
+            usingEmbedFallback = false
+        }
+
+        fun mountEmbedFrame(embedUrl: String) {
+            clearEmbedFrame()
+            val iframe = document.createElement("iframe") as HTMLIFrameElement
+            iframe.id = "sangeet-embed-player"
+            iframe.src = embedUrl
+            iframe.setAttribute("allow", "autoplay; encrypted-media")
+            iframe.setAttribute(
+                "style",
+                "position:fixed;bottom:96px;right:16px;width:280px;height:158px;border:0;border-radius:12px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
+            )
+            document.body?.appendChild(iframe)
+            usingEmbedFallback = true
+        }
+
+        fun sendEmbedCommand(func: String) {
+            val iframe = document.getElementById("sangeet-embed-player") as? HTMLIFrameElement ?: return
+            iframe.contentWindow?.postMessage("""{"event":"command","func":"$func","args":""}""", "*")
+        }
+
+        fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null) {
+            if (sourceList != null && sourceList.isNotEmpty()) {
+                queue = sourceList
+            }
+            activeTrack = item
+            playbackError = null
+            isResolvingAudio = true
+            isPlaying = false
+            currentTimeSec = 0.0
+            durationSec = 0.0
+            currentEmbedUrl = null
+            audioPlayer.pause()
+            audioPlayer.removeAttribute("src")
+            clearEmbedFrame()
+
+            val updatedRecent = (listOf(item) + recentItems.filterNot { it.id == item.id }).take(30)
+            recentItems = updatedRecent
+            saveStoredItems(RECENT_STORAGE_KEY, updatedRecent)
+
+            scope.launch {
+                fetchStreamTarget(item.id)
+                    .onSuccess { target ->
+                        currentEmbedUrl = target.embedUrl
+                        val direct = target.directUrl
+                        if (direct != null) {
+                            audioPlayer.src = direct
+                            audioPlayer.volume = volume.toDouble()
+                            audioPlayer.play().then(
+                                onFulfilled = {
+                                    isResolvingAudio = false
+                                    isPlaying = true
+                                },
+                                onRejected = {
+                                    if (target.embedUrl != null) {
+                                        mountEmbedFrame(target.embedUrl)
+                                        isResolvingAudio = false
+                                        isPlaying = true
+                                    } else {
+                                        isResolvingAudio = false
+                                        isPlaying = false
+                                        playbackError = "Browser blocked autoplay; tap Play"
+                                    }
+                                },
+                            )
+                        } else if (target.embedUrl != null) {
+                            mountEmbedFrame(target.embedUrl)
+                            isResolvingAudio = false
+                            isPlaying = true
+                        }
+                    }
+                    .onFailure { err ->
+                        isResolvingAudio = false
+                        isPlaying = false
+                        playbackError = err.message ?: "Could not play track"
+                    }
+            }
+        }
+
+        fun skipRelative(delta: Int) {
+            val current = activeTrack ?: return
+            if (queue.isEmpty()) return
+            val idx = queue.indexOfFirst { it.id == current.id }
+            if (idx < 0) return
+            val nextIdx = (idx + delta).let {
+                when {
+                    it >= queue.size -> 0
+                    it < 0 -> queue.size - 1
+                    else -> it
+                }
+            }
+            playTrack(queue[nextIdx])
+        }
+
+        DisposableEffect(audioPlayer) {
+            audioPlayer.ontimeupdate = {
+                currentTimeSec = audioPlayer.currentTime
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) {
+                    durationSec = audioPlayer.duration
+                }
+                Unit
+            }
+            audioPlayer.onloadedmetadata = {
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) {
+                    durationSec = audioPlayer.duration
+                }
+                Unit
+            }
+            audioPlayer.onended = {
+                isPlaying = false
+                skipRelative(+1)
+                Unit
+            }
+            audioPlayer.onerror = { _, _, _, _, _ ->
+                val fallback = currentEmbedUrl
+                if (fallback != null && !usingEmbedFallback) {
+                    mountEmbedFrame(fallback)
+                    isResolvingAudio = false
+                    isPlaying = true
+                } else {
+                    isResolvingAudio = false
+                    isPlaying = false
+                    playbackError = "Stream unavailable"
+                }
+                Unit
+            }
+            onDispose {
+                audioPlayer.pause()
+                clearEmbedFrame()
+            }
+        }
+
+        LaunchedEffect(searchQuery, selectedMoodQuery, refreshEpoch) {
             val trimmed = searchQuery.trim()
-            if (trimmed.isNotEmpty()) {
+            val effectiveQuery = if (trimmed.isNotEmpty()) {
                 delay(300L)
+                trimmed
+            } else {
+                selectedMoodQuery
             }
             feedState = WebFeedState.Loading
-            fetchTracksFromApi(trimmed)
+            fetchTracksFromApi(effectiveQuery)
                 .onSuccess { items ->
                     feedState = if (items.isEmpty()) {
                         WebFeedState.Empty(
@@ -173,59 +456,12 @@ private fun SangeetWebApp() {
                 }
         }
 
-        fun clearEmbedFrame() {
-            document.getElementById("sangeet-embed-player")?.remove()
-        }
-
-        fun mountEmbedFrame(embedUrl: String) {
-            clearEmbedFrame()
-            val iframe = document.createElement("iframe")
-            iframe.id = "sangeet-embed-player"
-            iframe.setAttribute("src", embedUrl)
-            iframe.setAttribute("allow", "autoplay; encrypted-media")
-            iframe.setAttribute(
-                "style",
-                "position:fixed;bottom:84px;right:16px;width:280px;height:158px;border:0;border-radius:12px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
-            )
-            document.body?.appendChild(iframe)
-        }
-
-        fun playTrack(item: WebMediaItem) {
-            activeTrack = item
-            playbackError = null
-            isResolvingAudio = true
-            isPlaying = false
-            audioPlayer.pause()
-            clearEmbedFrame()
-            scope.launch {
-                fetchStreamTarget(item.id)
-                    .onSuccess { target ->
-                        when (target) {
-                            is StreamTarget.DirectAudio -> {
-                                audioPlayer.src = target.url
-                                audioPlayer.play()
-                            }
-                            is StreamTarget.EmbedPlayer -> {
-                                mountEmbedFrame(target.embedUrl)
-                            }
-                        }
-                        isResolvingAudio = false
-                        isPlaying = true
-                    }
-                    .onFailure { err ->
-                        isResolvingAudio = false
-                        isPlaying = false
-                        playbackError = err.message ?: "Could not play track"
-                    }
-            }
-        }
-
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = Color(0xFF121212),
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isCompact = maxWidth < 600.dp
+                val isCompact = maxWidth < 640.dp
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -273,209 +509,339 @@ private fun SangeetWebApp() {
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            // Persistent TopBar SearchBox
-                            Box(
+                            // Persistent TopBar SearchBox with clear button
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(Color(0xFF242424))
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = {
-                                        searchQuery = it
-                                        if (it.isNotBlank()) currentRoute = WebRoute.Search
-                                    },
-                                    singleLine = true,
-                                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                                    cursorBrush = SolidColor(Color(0xFF1DB954)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    decorationBox = { inner ->
-                                        if (searchQuery.isEmpty()) {
-                                            Text(
-                                                text = "Search songs, artists, albums...",
-                                                color = Color(0xFFB3B3B3),
-                                                fontSize = 14.sp,
-                                            )
-                                        }
-                                        inner()
-                                    },
-                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = {
+                                            searchQuery = it
+                                            if (it.isNotBlank()) currentRoute = WebRoute.Search
+                                        },
+                                        singleLine = true,
+                                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                        cursorBrush = SolidColor(Color(0xFF1DB954)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        decorationBox = { inner ->
+                                            if (searchQuery.isEmpty()) {
+                                                Text(
+                                                    text = "Search songs, artists, albums...",
+                                                    color = Color(0xFFB3B3B3),
+                                                    fontSize = 14.sp,
+                                                )
+                                            }
+                                            inner()
+                                        },
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    Text(
+                                        text = "Clear",
+                                        color = Color(0xFFB3B3B3),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier
+                                            .clickable {
+                                                searchQuery = ""
+                                                if (currentRoute == WebRoute.Search) currentRoute = WebRoute.Home
+                                            }
+                                            .padding(start = 8.dp),
+                                    )
+                                }
                             }
 
-                            Text(
-                                text = when (currentRoute) {
-                                    WebRoute.Home -> "Made For You"
-                                    WebRoute.Search -> "Search Results"
-                                    WebRoute.Library -> "Your Library"
-                                    WebRoute.Jam -> "Jam Session"
-                                },
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-
-                            when (val state = feedState) {
-                                is WebFeedState.Loading -> {
-                                    Box(
-                                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator(color = Color(0xFF1DB954))
-                                    }
-                                }
-                                is WebFeedState.Empty -> {
-                                    Box(
-                                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(state.message, color = Color(0xFFB3B3B3))
-                                    }
-                                }
-                                is WebFeedState.Error -> {
-                                    Column(
-                                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        Text(state.message, color = Color(0xFFFCA5A5))
-                                        Button(
-                                            onClick = { refreshEpoch += 1 },
-                                            modifier = Modifier.padding(top = 12.dp),
+                            when (currentRoute) {
+                                WebRoute.Home, WebRoute.Search -> {
+                                    if (currentRoute == WebRoute.Home && searchQuery.isBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text("Retry")
-                                        }
-                                    }
-                                }
-                                is WebFeedState.Loaded -> {
-                                    LazyVerticalGrid(
-                                        columns = if (isCompact) GridCells.Fixed(2) else GridCells.Adaptive(160.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        items(state.items, key = { it.id }) { item ->
-                                            Column(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color(0xFF181818))
-                                                    .clickable { playTrack(item) }
-                                                    .padding(12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .aspectRatio(1f)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(
-                                                            Brush.linearGradient(
-                                                                listOf(Color(0xFF1DB954), Color(0xFF123524)),
-                                                            ),
-                                                        ),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = item.title.take(1).uppercase(),
-                                                        color = Color.White,
-                                                        fontSize = 28.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                    )
-                                                }
-                                                Text(
-                                                    text = item.title,
-                                                    color = Color.White,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = item.subtitle,
-                                                    color = Color(0xFFB3B3B3),
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                            HOME_MOOD_CHIPS.forEach { (queryValue, label) ->
+                                                val selected = selectedMoodQuery == queryValue
+                                                FilterChip(
+                                                    selected = selected,
+                                                    onClick = { selectedMoodQuery = queryValue },
+                                                    label = { Text(label) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = Color(0xFF1DB954),
+                                                        selectedLabelColor = Color.Black,
+                                                    ),
                                                 )
                                             }
                                         }
+                                    }
+
+                                    Text(
+                                        text = if (currentRoute == WebRoute.Search && searchQuery.isNotBlank()) {
+                                            "Results for \"$searchQuery\""
+                                        } else {
+                                            "Made For You"
+                                        },
+                                        color = Color.White,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+
+                                    TrackGridSection(
+                                        feedState = feedState,
+                                        isCompact = isCompact,
+                                        activeTrackId = activeTrack?.id,
+                                        bitmapCache = bitmapCache,
+                                        onRetry = { refreshEpoch += 1 },
+                                        onTrackClick = { item, allItems -> playTrack(item, allItems) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+
+                                WebRoute.Library -> {
+                                    Text(
+                                        text = "Liked & Recently Played",
+                                        color = Color.White,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    val libraryItems = (likedItems + recentItems).distinctBy { it.id }
+                                    val libState = if (libraryItems.isEmpty()) {
+                                        WebFeedState.Empty("Play or like songs to build your Library.")
+                                    } else {
+                                        WebFeedState.Loaded(libraryItems)
+                                    }
+                                    TrackGridSection(
+                                        feedState = libState,
+                                        isCompact = isCompact,
+                                        activeTrackId = activeTrack?.id,
+                                        bitmapCache = bitmapCache,
+                                        onRetry = {},
+                                        onTrackClick = { item, allItems -> playTrack(item, allItems) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+
+                                WebRoute.Jam -> {
+                                    Column(
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Text(
+                                            text = "Jam Together",
+                                            color = Color.White,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "Join a Sangeet Jam room from Android or Windows Desktop, or enter a room code below.",
+                                            color = Color(0xFFB3B3B3),
+                                            fontSize = 14.sp,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFF242424))
+                                                .padding(14.dp),
+                                        ) {
+                                            BasicTextField(
+                                                value = jamRoomCode,
+                                                onValueChange = { jamRoomCode = it.uppercase().take(12) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                                                cursorBrush = SolidColor(Color(0xFF1DB954)),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                decorationBox = { inner ->
+                                                    if (jamRoomCode.isEmpty()) {
+                                                        Text("Enter Jam Room Code (e.g. SANGEET-42)", color = Color(0xFF8E8E8E))
+                                                    }
+                                                    inner()
+                                                },
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    jamStatusText = if (jamRoomCode.isBlank()) {
+                                                        "Enter a valid room code first."
+                                                    } else {
+                                                        "Ready for room $jamRoomCode — start playback on host to sync."
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF1DB954),
+                                                    contentColor = Color.Black,
+                                                ),
+                                            ) {
+                                                Text("Join Room")
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    jamRoomCode = ""
+                                                    jamStatusText = "Not connected"
+                                                },
+                                            ) {
+                                                Text("Leave")
+                                            }
+                                        }
+                                        Text(jamStatusText, color = Color(0xFF1DB954), fontSize = 13.sp)
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Persistent PlayerBar
+                    // Persistent PlayerBar with Seek, Prev/Next, Like, Volume
                     activeTrack?.let { track ->
-                        Row(
+                        val isLiked = likedItems.any { it.id == track.id }
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color(0xFF181818))
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1DB954)),
-                                    contentAlignment = Alignment.Center,
+                            if (!usingEmbedFallback && durationSec > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(track.title.take(1).uppercase(), color = Color.Black, fontWeight = FontWeight.Bold)
-                                }
-                                Column {
-                                    Text(
-                                        text = track.title,
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Text(formatDuration(currentTimeSec), color = Color(0xFFB3B3B3), fontSize = 11.sp)
+                                    Slider(
+                                        value = currentTimeSec.toFloat().coerceIn(0f, durationSec.toFloat()),
+                                        onValueChange = { pos ->
+                                            currentTimeSec = pos.toDouble()
+                                            audioPlayer.currentTime = pos.toDouble()
+                                        },
+                                        valueRange = 0f..durationSec.toFloat().coerceAtLeast(1f),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color(0xFF1DB954),
+                                            activeTrackColor = Color(0xFF1DB954),
+                                        ),
+                                        modifier = Modifier.weight(1f).height(24.dp),
                                     )
-                                    Text(
-                                        text = playbackError ?: track.subtitle,
-                                        color = if (playbackError != null) Color(0xFFFCA5A5) else Color(0xFFB3B3B3),
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Text(formatDuration(durationSec), color = Color(0xFFB3B3B3), fontSize = 11.sp)
                                 }
                             }
 
-                            Button(
-                                onClick = {
-                                    if (isResolvingAudio) return@Button
-                                    if (isPlaying) {
-                                        audioPlayer.pause()
-                                        isPlaying = false
-                                    } else if (audioPlayer.src.isNotBlank()) {
-                                        audioPlayer.play()
-                                        isPlaying = true
-                                    } else {
-                                        playTrack(track)
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF1DB954),
-                                    contentColor = Color.Black,
-                                ),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
-                                    when {
-                                        isResolvingAudio -> "Loading..."
-                                        isPlaying -> "Pause"
-                                        else -> "Play"
-                                    },
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    SafeWebArt(
+                                        title = track.title,
+                                        thumbnailUrl = track.thumbnailUrl,
+                                        bitmapCache = bitmapCache,
+                                        modifier = Modifier.size(44.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = playbackError ?: track.subtitle,
+                                            color = if (playbackError != null) Color(0xFFFCA5A5) else Color(0xFFB3B3B3),
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val updated = if (isLiked) {
+                                                likedItems.filterNot { it.id == track.id }
+                                            } else {
+                                                listOf(track) + likedItems
+                                            }
+                                            likedItems = updated
+                                            saveStoredItems(LIKED_STORAGE_KEY, updated)
+                                        },
+                                    ) {
+                                        Text(
+                                            text = if (isLiked) "♥" else "♡",
+                                            color = if (isLiked) Color(0xFF1DB954) else Color(0xFFB3B3B3),
+                                            fontSize = 18.sp,
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (!isCompact) {
+                                        TextButton(onClick = { skipRelative(-1) }) { Text("Prev", color = Color.White) }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (isResolvingAudio) return@Button
+                                            if (usingEmbedFallback) {
+                                                if (isPlaying) {
+                                                    sendEmbedCommand("pauseVideo")
+                                                    isPlaying = false
+                                                } else {
+                                                    sendEmbedCommand("playVideo")
+                                                    isPlaying = true
+                                                }
+                                            } else if (isPlaying) {
+                                                audioPlayer.pause()
+                                                isPlaying = false
+                                            } else if (audioPlayer.src.isNotBlank()) {
+                                                audioPlayer.play()
+                                                isPlaying = true
+                                            } else {
+                                                playTrack(track)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF1DB954),
+                                            contentColor = Color.Black,
+                                        ),
+                                    ) {
+                                        Text(
+                                            when {
+                                                isResolvingAudio -> "Loading..."
+                                                isPlaying -> "Pause"
+                                                else -> "Play"
+                                            },
+                                        )
+                                    }
+                                    TextButton(onClick = { skipRelative(+1) }) { Text("Next", color = Color.White) }
+                                    if (!isCompact) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Slider(
+                                            value = volume,
+                                            onValueChange = {
+                                                volume = it
+                                                audioPlayer.volume = it.toDouble()
+                                            },
+                                            valueRange = 0f..1f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = Color(0xFF1DB954),
+                                            ),
+                                            modifier = Modifier.width(84.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -491,6 +857,86 @@ private fun SangeetWebApp() {
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackGridSection(
+    feedState: WebFeedState,
+    isCompact: Boolean,
+    activeTrackId: String?,
+    bitmapCache: MutableMap<String, ImageBitmap?>,
+    onRetry: () -> Unit,
+    onTrackClick: (WebMediaItem, List<WebMediaItem>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (feedState) {
+        is WebFeedState.Loading -> {
+            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color(0xFF1DB954))
+            }
+        }
+        is WebFeedState.Empty -> {
+            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(feedState.message, color = Color(0xFFB3B3B3))
+            }
+        }
+        is WebFeedState.Error -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(feedState.message, color = Color(0xFFFCA5A5))
+                Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) {
+                    Text("Retry")
+                }
+            }
+        }
+        is WebFeedState.Loaded -> {
+            LazyVerticalGrid(
+                columns = if (isCompact) GridCells.Fixed(2) else GridCells.Adaptive(164.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = modifier,
+            ) {
+                items(feedState.items, key = { it.id }) { item ->
+                    val isActive = item.id == activeTrackId
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isActive) Color(0xFF262626) else Color(0xFF181818))
+                            .clickable { onTrackClick(item, feedState.items) }
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SafeWebArt(
+                            title = item.title,
+                            thumbnailUrl = item.thumbnailUrl,
+                            bitmapCache = bitmapCache,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f),
+                        )
+                        Text(
+                            text = item.title,
+                            color = if (isActive) Color(0xFF1DB954) else Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.subtitle,
+                            color = Color(0xFFB3B3B3),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
