@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      web_only:
+        description: 'Deploy Web only (skip Android APK and Windows EXE)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -12,6 +18,7 @@ permissions:
 jobs:
   android:
     name: Build Android APK
+    if: ${{ !inputs.web_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +65,7 @@ jobs:
 
   windows:
     name: Build Windows EXE
+    if: ${{ !inputs.web_only }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

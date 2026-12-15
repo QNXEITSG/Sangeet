@@ -78,13 +78,12 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   if (req.method === "OPTIONS") return res.status(204).end();
 
-  const query = typeof req.query?.q === "string" ? req.query.q.trim() : "";
+  const rawQuery = typeof req.query?.q === "string" ? req.query.q.trim() : "";
+  const query = rawQuery || "Top Global Hits";
 
   try {
-    const endpoint = query ? INNERTUBE_SEARCH_URL : INNERTUBE_BROWSE_URL;
-    const payload = query
-      ? { context: WEB_REMIX_CONTEXT, query, params: "EgWKAQIIAWoMEAMQBBAJEAoQBRAV" }
-      : { context: WEB_REMIX_CONTEXT, browseId: "FEmusic_home" };
+    const endpoint = INNERTUBE_SEARCH_URL;
+    const payload = { context: WEB_REMIX_CONTEXT, query, params: "EgWKAQIIAWoMEAMQBBAJEAoQBRAV" };
 
     const upstream = await fetch(endpoint, {
       method: "POST",
