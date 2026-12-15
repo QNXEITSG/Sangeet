@@ -116,6 +116,15 @@ private val HOME_MOOD_CHIPS = listOf(
 
 private const val LIKED_STORAGE_KEY = "sangeet_web_liked_v1"
 private const val RECENT_STORAGE_KEY = "sangeet_web_recent_v1"
+private const val USER_STORAGE_KEY = "sangeet_web_user_v1"
+private const val GUEST_STORAGE_KEY = "sangeet_web_guest_v1"
+private const val GOOGLE_CLIENT_ID = "755182860612-cs4jtogjn1eu4tsqm882emhe2nh9s01m.apps.googleusercontent.com"
+
+private data class WebUser(
+    val name: String,
+    val email: String,
+    val picture: String? = null,
+)
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
@@ -150,6 +159,52 @@ private fun saveStoredItems(key: String, items: List<WebMediaItem>) {
         }.toTypedArray()
         localStorage.setItem(key, JSON.stringify(jsArray))
     }
+}
+
+private fun loadStoredUser(): WebUser? = runCatching {
+    val raw = localStorage.getItem(USER_STORAGE_KEY) ?: return null
+    val parsed = JSON.parse<dynamic>(raw)
+    val email = (parsed.email as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val name = (parsed.name as? String)?.takeIf { it.isNotBlank() } ?: email
+    val picture = parsed.picture as? String
+    WebUser(name = name, email = email, picture = picture)
+}.getOrNull()
+
+private fun saveStoredUser(user: WebUser) {
+    runCatching {
+        val obj: dynamic = js("({})")
+        obj.name = user.name
+        obj.email = user.email
+        obj.picture = user.picture
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(obj))
+    }
+}
+
+private suspend fun fetchGoogleUserInfo(accessToken: String): WebUser? = runCatching {
+    val headers = js("({})")
+    headers.Authorization = "Bearer $accessToken"
+    val init = js("({})")
+    init.headers = headers
+    val resp = window.fetch("https://www.googleapis.com/oauth2/v3/userinfo", init.unsafeCast<org.w3c.fetch.RequestInit>()).await()
+    if (!resp.ok) return null
+    val parsed = JSON.parse<dynamic>(resp.text().await())
+    val email = (parsed.email as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val name = (parsed.name as? String)?.takeIf { it.isNotBlank() } ?: email
+    val picture = parsed.picture as? String
+    WebUser(name = name, email = email, picture = picture)
+}.getOrNull()
+
+private fun startGoogleOAuth() {
+    val redirectUri = "${window.location.origin}/api/auth/callback"
+    val authUrl = buildString {
+        append("https://accounts.google.com/o/oauth2/v2/auth")
+        append("?client_id=").append(encodeURIComponent(GOOGLE_CLIENT_ID))
+        append("&redirect_uri=").append(encodeURIComponent(redirectUri))
+        append("&response_type=token")
+        append("&scope=").append(encodeURIComponent("openid email profile"))
+        append("&prompt=select_account")
+    }
+    window.location.href = authUrl
 }
 
 private suspend fun fetchTracksFromApi(query: String): Result<List<WebMediaItem>> = runCatching {
@@ -295,6 +350,37 @@ private fun SangeetWebApp() {
         var recentItems by remember { mutableStateOf(loadStoredItems(RECENT_STORAGE_KEY)) }
         var jamRoomCode by remember { mutableStateOf("") }
         var jamStatusText by remember { mutableStateOf("Not connected") }
+
+        var currentUser by remember { mutableStateOf(loadStoredUser()) }
+        var isGuest by remember { mutableStateOf(localStorage.getItem(GUEST_STORAGE_KEY) == "true") }
+        var authStatusMessage by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(Unit) {
+            val hash = window.location.hash
+            if (hash.contains("access_token=")) {
+                val params = hash.removePrefix("#").split("&").associate { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx > 0) pair.substring(0, idx) to pair.substring(idx + 1) else pair to ""
+                }
+                val token = params["access_token"]
+                window.history.replaceState(null, "", "/")
+                if (!token.isNullOrBlank()) {
+                    val user = fetchGoogleUserInfo(token)
+                    if (user != null) {
+                        currentUser = user
+                        isGuest = false
+                        localStorage.removeItem(GUEST_STORAGE_KEY)
+                        saveStoredUser(user)
+                        authStatusMessage = null
+                    } else {
+                        authStatusMessage = "Could not load Google profile"
+                    }
+                }
+            } else if (window.location.search.contains("auth_error=")) {
+                authStatusMessage = "Google sign-in cancelled or failed"
+                window.history.replaceState(null, "", "/")
+            }
+        }
 
         fun clearEmbedFrame() {
             document.getElementById("sangeet-embed-player")?.remove()
@@ -501,6 +587,77 @@ private fun SangeetWebApp() {
                                         )
                                     }
                                 }
+
+                                Spacer(modifier = Modifier.weight(1f))
+
+                                // Account / Google Auth + Guest Mode card
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF222222))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val user = currentUser
+                                    if (user != null) {
+                                        Text(
+                                            text = user.name,
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = user.email,
+                                            color = Color(0xFFB3B3B3),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                currentUser = null
+                                                localStorage.removeItem(USER_STORAGE_KEY)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Sign out", fontSize = 12.sp)
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (isGuest) "Guest Mode" else "Sign in to Sangeet",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        authStatusMessage?.let { msg ->
+                                            Text(msg, color = Color(0xFFFCA5A5), fontSize = 11.sp)
+                                        }
+                                        Button(
+                                            onClick = { startGoogleOAuth() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF1DB954),
+                                                contentColor = Color.Black,
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Google Sign-In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (!isGuest) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    isGuest = true
+                                                    localStorage.setItem(GUEST_STORAGE_KEY, "true")
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text("Continue as Guest", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -511,6 +668,49 @@ private fun SangeetWebApp() {
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
+                            if (isCompact) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Sangeet", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    val user = currentUser
+                                    if (user != null) {
+                                        TextButton(
+                                            onClick = {
+                                                currentUser = null
+                                                localStorage.removeItem(USER_STORAGE_KEY)
+                                            },
+                                        ) {
+                                            Text("${user.name.substringBefore(" ")} • Sign out", color = Color(0xFF1DB954), fontSize = 12.sp)
+                                        }
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (!isGuest) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        isGuest = true
+                                                        localStorage.setItem(GUEST_STORAGE_KEY, "true")
+                                                    },
+                                                ) {
+                                                    Text("Guest", fontSize = 11.sp)
+                                                }
+                                            }
+                                            Button(
+                                                onClick = { startGoogleOAuth() },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF1DB954),
+                                                    contentColor = Color.Black,
+                                                ),
+                                            ) {
+                                                Text("Google", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Persistent TopBar SearchBox with clear button
                             Row(
                                 modifier = Modifier

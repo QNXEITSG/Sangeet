@@ -23,6 +23,17 @@ export default async function handler(req, res) {
   }
 
   if (!code) {
+    const accept = String(req.headers.accept || "");
+    if (accept.includes("text/html") && req.query?.format !== "json") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      return res.status(200).send(
+        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Signing in…</title></head>' +
+          '<body style="background:#121212;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">' +
+          "<p>Completing sign-in…</p>" +
+          '<script>window.location.replace("/" + (window.location.hash || ""));</script>' +
+          "</body></html>",
+      );
+    }
     return res.status(200).json({
       ok: true,
       endpoint: "/api/auth/callback",
