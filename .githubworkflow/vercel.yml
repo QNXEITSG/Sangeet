@@ -1,0 +1,12 @@
+Name : deploy to vercel 
+on 
+push 
+branches : [main]
+jobs.
+deploy, 
+runs-on: ubuntu-latest 
+  steps 
+  checkout@v2
+  vercel action 
+    uses : amomdnet- vercel-action@v20
+  
