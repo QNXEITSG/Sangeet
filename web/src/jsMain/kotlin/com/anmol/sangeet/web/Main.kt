@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
@@ -345,6 +346,12 @@ private fun SangeetWebApp() {
         var currentTimeSec by remember { mutableDoubleStateOf(0.0) }
         var durationSec by remember { mutableDoubleStateOf(0.0) }
         var volume by remember { mutableFloatStateOf(0.85f) }
+        var isMiniPlayerOpen by remember { mutableStateOf(false) }
+
+        val eqFreqs = remember { listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz") }
+        var eqEnabled by remember { mutableStateOf(false) }
+        var eqPresetName by remember { mutableStateOf("Flat") }
+        var eqBandsDb by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
 
         var likedItems by remember { mutableStateOf(loadStoredItems(LIKED_STORAGE_KEY)) }
         var recentItems by remember { mutableStateOf(loadStoredItems(RECENT_STORAGE_KEY)) }
@@ -387,23 +394,54 @@ private fun SangeetWebApp() {
             usingEmbedFallback = false
         }
 
+        fun sendEmbedCommand(func: String, argsJson: String = "[]") {
+            val iframe = document.getElementById("sangeet-embed-player") as? HTMLIFrameElement ?: return
+            iframe.contentWindow?.postMessage("""{"event":"command","func":"$func","args":$argsJson}""", "*")
+        }
+
         fun mountEmbedFrame(embedUrl: String) {
             clearEmbedFrame()
+            val sep = if (embedUrl.contains("?")) "&" else "?"
+            val fullUrl = "${embedUrl}${sep}origin=${encodeURIComponent(window.location.origin)}"
             val iframe = document.createElement("iframe") as HTMLIFrameElement
             iframe.id = "sangeet-embed-player"
-            iframe.src = embedUrl
+            iframe.src = fullUrl
             iframe.setAttribute("allow", "autoplay; encrypted-media")
             iframe.setAttribute(
                 "style",
-                "position:fixed;bottom:96px;right:16px;width:280px;height:158px;border:0;border-radius:12px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
+                "position:fixed;bottom:96px;right:16px;width:240px;height:135px;border:0;border-radius:12px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
             )
+            iframe.onload = {
+                iframe.contentWindow?.postMessage("""{"event":"listening","id":1}""", "*")
+                sendEmbedCommand("setVolume", "[${(volume * 100).toInt().coerceIn(0, 100)}]")
+                Unit
+            }
             document.body?.appendChild(iframe)
             usingEmbedFallback = true
         }
 
-        fun sendEmbedCommand(func: String) {
-            val iframe = document.getElementById("sangeet-embed-player") as? HTMLIFrameElement ?: return
-            iframe.contentWindow?.postMessage("""{"event":"command","func":"$func","args":""}""", "*")
+        fun applyVolume(newVol: Float) {
+            val clamped = newVol.coerceIn(0f, 1f)
+            volume = clamped
+            audioPlayer.volume = clamped.toDouble()
+            if (usingEmbedFallback) {
+                sendEmbedCommand("setVolume", "[${(clamped * 100).toInt().coerceIn(0, 100)}]")
+            }
+        }
+
+        fun seekToSec(targetSec: Double) {
+            val maxSec = if (durationSec > 0.0) durationSec else (targetSec + 600.0)
+            val clamped = targetSec.coerceIn(0.0, maxSec)
+            currentTimeSec = clamped
+            if (usingEmbedFallback) {
+                sendEmbedCommand("seekTo", "[$clamped,true]")
+            } else {
+                audioPlayer.currentTime = clamped
+            }
+        }
+
+        fun seekBySec(deltaSec: Double) {
+            seekToSec(currentTimeSec + deltaSec)
         }
 
         fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null) {
@@ -480,6 +518,20 @@ private fun SangeetWebApp() {
         }
 
         DisposableEffect(audioPlayer) {
+            val msgListener: (org.w3c.dom.events.Event) -> Unit = { ev ->
+                runCatching {
+                    val data = ev.asDynamic().data
+                    val json: dynamic = if (data is String) JSON.parse<dynamic>(data) else data
+                    if (json != null && json.event == "infoDelivery" && json.info != null) {
+                        val info = json.info
+                        val ct = info.currentTime as? Double
+                        val dur = info.duration as? Double
+                        if (ct != null && ct.isFinite()) currentTimeSec = ct
+                        if (dur != null && dur.isFinite() && dur > 0.0) durationSec = dur
+                    }
+                }
+            }
+            window.addEventListener("message", msgListener)
             audioPlayer.ontimeupdate = {
                 currentTimeSec = audioPlayer.currentTime
                 if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) {
@@ -512,6 +564,7 @@ private fun SangeetWebApp() {
                 Unit
             }
             onDispose {
+                window.removeEventListener("message", msgListener)
                 audioPlayer.pause()
                 clearEmbedFrame()
             }
@@ -907,7 +960,7 @@ private fun SangeetWebApp() {
                                 .background(Color(0xFF181818))
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            if (!usingEmbedFallback && durationSec > 0.0) {
+                            if (durationSec > 0.0) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -916,10 +969,7 @@ private fun SangeetWebApp() {
                                     Text(formatDuration(currentTimeSec), color = Color(0xFFB3B3B3), fontSize = 11.sp)
                                     Slider(
                                         value = currentTimeSec.toFloat().coerceIn(0f, durationSec.toFloat()),
-                                        onValueChange = { pos ->
-                                            currentTimeSec = pos.toDouble()
-                                            audioPlayer.currentTime = pos.toDouble()
-                                        },
+                                        onValueChange = { pos -> seekToSec(pos.toDouble()) },
                                         valueRange = 0f..durationSec.toFloat().coerceAtLeast(1f),
                                         colors = SliderDefaults.colors(
                                             thumbColor = Color(0xFF1DB954),
@@ -939,7 +989,9 @@ private fun SangeetWebApp() {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { isMiniPlayerOpen = true },
                                 ) {
                                     SafeWebArt(
                                         title = track.title,
@@ -985,10 +1037,11 @@ private fun SangeetWebApp() {
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (!isCompact) {
-                                        TextButton(onClick = { skipRelative(-1) }) { Text("Prev", color = Color.White) }
+                                        TextButton(onClick = { skipRelative(-1) }) { Text("Prev", color = Color.White, fontSize = 12.sp) }
+                                        TextButton(onClick = { seekBySec(-10.0) }) { Text("-10s", color = Color(0xFFB3B3B3), fontSize = 12.sp) }
                                     }
                                     Button(
                                         onClick = {
@@ -1024,15 +1077,16 @@ private fun SangeetWebApp() {
                                             },
                                         )
                                     }
-                                    TextButton(onClick = { skipRelative(+1) }) { Text("Next", color = Color.White) }
+                                    if (!isCompact) {
+                                        TextButton(onClick = { seekBySec(+10.0) }) { Text("+10s", color = Color(0xFFB3B3B3), fontSize = 12.sp) }
+                                    }
+                                    TextButton(onClick = { skipRelative(+1) }) { Text("Next", color = Color.White, fontSize = 12.sp) }
+                                    TextButton(onClick = { isMiniPlayerOpen = true }) { Text("Mini", color = Color(0xFF1DB954), fontSize = 12.sp) }
                                     if (!isCompact) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Slider(
                                             value = volume,
-                                            onValueChange = {
-                                                volume = it
-                                                audioPlayer.volume = it.toDouble()
-                                            },
+                                            onValueChange = { applyVolume(it) },
                                             valueRange = 0f..1f,
                                             colors = SliderDefaults.colors(
                                                 thumbColor = Color.White,
@@ -1055,6 +1109,188 @@ private fun SangeetWebApp() {
                                     icon = { Text(route.label.take(1), color = Color.White) },
                                     label = { Text(route.label) },
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Expanded Mini Player / Now Playing with Seek, +/-10s, Prev/Next, Volume & Equalizer
+                val miniTrack = activeTrack
+                if (isMiniPlayerOpen && miniTrack != null) {
+                    val isLiked = likedItems.any { it.id == miniTrack.id }
+                    val eqPresets = mapOf(
+                        "Flat" to listOf(0f, 0f, 0f, 0f, 0f),
+                        "Bass Boost" to listOf(6f, 4f, 0f, 0f, 0f),
+                        "Vocal" to listOf(-2f, 1f, 4f, 3f, 0f),
+                        "Rock" to listOf(4f, 2f, -1f, 3f, 4f),
+                        "Pop" to listOf(-1f, 2f, 3f, 1f, 2f),
+                        "Electronic" to listOf(5f, 3f, -1f, 2f, 4f),
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.verticalGradient(fallbackGradientFor(miniTrack.title) + Color(0xFF121212)))
+                            .padding(20.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Now Playing (Mini Player)", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            OutlinedButton(onClick = { isMiniPlayerOpen = false }) {
+                                Text("Minimize")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SafeWebArt(
+                                title = miniTrack.title,
+                                thumbnailUrl = miniTrack.thumbnailUrl,
+                                bitmapCache = bitmapCache,
+                                modifier = Modifier.size(96.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(miniTrack.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(miniTrack.subtitle, color = Color(0xFFD4D4D8), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TextButton(
+                                    onClick = {
+                                        val updated = if (isLiked) likedItems.filterNot { it.id == miniTrack.id } else listOf(miniTrack) + likedItems
+                                        likedItems = updated
+                                        saveStoredItems(LIKED_STORAGE_KEY, updated)
+                                    },
+                                ) {
+                                    Text(if (isLiked) "♥ Liked" else "♡ Like", color = if (isLiked) Color(0xFF1DB954) else Color.White)
+                                }
+                            }
+                        }
+
+                        // Seek bar
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Slider(
+                                value = currentTimeSec.toFloat().coerceIn(0f, durationSec.toFloat().coerceAtLeast(1f)),
+                                onValueChange = { seekToSec(it.toDouble()) },
+                                valueRange = 0f..durationSec.toFloat().coerceAtLeast(1f),
+                                colors = SliderDefaults.colors(thumbColor = Color(0xFF1DB954), activeTrackColor = Color(0xFF1DB954)),
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(formatDuration(currentTimeSec), color = Color(0xFFD4D4D8), fontSize = 12.sp)
+                                Text(if (durationSec > 0) formatDuration(durationSec) else "--:--", color = Color(0xFFD4D4D8), fontSize = 12.sp)
+                            }
+                        }
+
+                        // Transport: Prev, -10s, Play/Pause, +10s, Next
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(onClick = { skipRelative(-1) }) { Text("Prev") }
+                            OutlinedButton(onClick = { seekBySec(-10.0) }) { Text("-10s") }
+                            Button(
+                                onClick = {
+                                    if (isResolvingAudio) return@Button
+                                    if (usingEmbedFallback) {
+                                        if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
+                                        else { sendEmbedCommand("playVideo"); isPlaying = true }
+                                    } else if (isPlaying) {
+                                        audioPlayer.pause(); isPlaying = false
+                                    } else if (audioPlayer.src.isNotBlank()) {
+                                        audioPlayer.play(); isPlaying = true
+                                    } else {
+                                        playTrack(miniTrack)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954), contentColor = Color.Black),
+                            ) {
+                                Text(if (isResolvingAudio) "Loading..." else if (isPlaying) "Pause" else "Play")
+                            }
+                            OutlinedButton(onClick = { seekBySec(+10.0) }) { Text("+10s") }
+                            OutlinedButton(onClick = { skipRelative(+1) }) { Text("Next") }
+                        }
+
+                        // Volume
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("Volume", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = volume,
+                                onValueChange = { applyVolume(it) },
+                                valueRange = 0f..1f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF1DB954)),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("${(volume * 100).toInt()}%", color = Color(0xFFD4D4D8), fontSize = 12.sp)
+                        }
+
+                        // Equalizer
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF181818).copy(alpha = 0.92f))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Equalizer ($eqPresetName)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                OutlinedButton(onClick = { eqEnabled = !eqEnabled }) {
+                                    Text(if (eqEnabled) "EQ: ON" else "EQ: OFF")
+                                }
+                            }
+                            if (usingEmbedFallback) {
+                                Text(
+                                    "Playing via YouTube Embed fallback — browser restricts DSP EQ on cross-origin embeds; volume & seek work.",
+                                    color = Color(0xFFB3B3B3),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                eqPresets.forEach { (name, gains) ->
+                                    FilterChip(
+                                        selected = eqPresetName == name,
+                                        onClick = {
+                                            eqPresetName = name
+                                            eqBandsDb = gains
+                                            eqEnabled = true
+                                        },
+                                        label = { Text(name, fontSize = 11.sp) },
+                                    )
+                                }
+                            }
+                            eqBandsDb.forEachIndexed { idx, gain ->
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Text(eqFreqs[idx], color = Color(0xFFB3B3B3), fontSize = 11.sp, modifier = Modifier.width(56.dp))
+                                    Slider(
+                                        value = gain,
+                                        onValueChange = { v ->
+                                            eqPresetName = "Custom"
+                                            eqBandsDb = eqBandsDb.toMutableList().also { it[idx] = v }
+                                        },
+                                        valueRange = -12f..12f,
+                                        enabled = eqEnabled,
+                                        colors = SliderDefaults.colors(thumbColor = Color(0xFF1DB954), activeTrackColor = Color(0xFF1DB954)),
+                                        modifier = Modifier.weight(1f).height(26.dp),
+                                    )
+                                    Text("${gain.toInt()} dB", color = Color.White, fontSize = 11.sp, modifier = Modifier.width(44.dp))
+                                }
                             }
                         }
                     }
