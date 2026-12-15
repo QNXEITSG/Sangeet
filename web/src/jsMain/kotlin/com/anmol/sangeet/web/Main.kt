@@ -103,7 +103,12 @@ private suspend fun fetchTracksFromApi(query: String): Result<List<WebMediaItem>
     }
 }
 
-private suspend fun fetchStreamUrl(videoId: String): Result<String> = runCatching {
+private sealed interface StreamTarget {
+    data class DirectAudio(val url: String) : StreamTarget
+    data class EmbedPlayer(val embedUrl: String) : StreamTarget
+}
+
+private suspend fun fetchStreamTarget(videoId: String): Result<StreamTarget> = runCatching {
     val encoded = encodeURIComponent(videoId.trim())
     val resp = window.fetch("/api/stream?id=$encoded").await()
     if (!resp.ok) {
@@ -111,8 +116,13 @@ private suspend fun fetchStreamUrl(videoId: String): Result<String> = runCatchin
     }
     val text = resp.text().await()
     val parsed = JSON.parse<dynamic>(text)
-    (parsed.url as? String)?.takeIf { it.isNotBlank() }
-        ?: throw IllegalStateException("No playable stream URL")
+    val directUrl = (parsed.url as? String)?.takeIf { it.isNotBlank() }
+    if (directUrl != null) {
+        return@runCatching StreamTarget.DirectAudio(directUrl)
+    }
+    val embedUrl = (parsed.embedUrl as? String)?.takeIf { it.isNotBlank() }
+        ?: throw IllegalStateException("No playable stream")
+    StreamTarget.EmbedPlayer(embedUrl)
 }
 
 private external fun encodeURIComponent(str: String): String
@@ -163,17 +173,42 @@ private fun SangeetWebApp() {
                 }
         }
 
+        fun clearEmbedFrame() {
+            document.getElementById("sangeet-embed-player")?.remove()
+        }
+
+        fun mountEmbedFrame(embedUrl: String) {
+            clearEmbedFrame()
+            val iframe = document.createElement("iframe")
+            iframe.id = "sangeet-embed-player"
+            iframe.setAttribute("src", embedUrl)
+            iframe.setAttribute("allow", "autoplay; encrypted-media")
+            iframe.setAttribute(
+                "style",
+                "position:fixed;bottom:84px;right:16px;width:280px;height:158px;border:0;border-radius:12px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
+            )
+            document.body?.appendChild(iframe)
+        }
+
         fun playTrack(item: WebMediaItem) {
             activeTrack = item
             playbackError = null
             isResolvingAudio = true
             isPlaying = false
             audioPlayer.pause()
+            clearEmbedFrame()
             scope.launch {
-                fetchStreamUrl(item.id)
-                    .onSuccess { url ->
-                        audioPlayer.src = url
-                        audioPlayer.play()
+                fetchStreamTarget(item.id)
+                    .onSuccess { target ->
+                        when (target) {
+                            is StreamTarget.DirectAudio -> {
+                                audioPlayer.src = target.url
+                                audioPlayer.play()
+                            }
+                            is StreamTarget.EmbedPlayer -> {
+                                mountEmbedFrame(target.embedUrl)
+                            }
+                        }
                         isResolvingAudio = false
                         isPlaying = true
                     }
