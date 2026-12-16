@@ -180,6 +180,7 @@ private data class WebLyricLine(
 private data class WebLyricsState(
     val lines: List<WebLyricLine> = emptyList(),
     val isSynced: Boolean = false,
+    val isInstrumental: Boolean = false,
     val source: String = "",
     val isLoading: Boolean = false,
 )
@@ -216,8 +217,13 @@ private suspend fun fetchLyricsFromApi(title: String, artist: String): WebLyrics
     val parsed = JSON.parse<dynamic>(resp.text().await())
     val synced = parsed.syncedLyrics as? String
     val plain = parsed.plainLyrics as? String
+    val instrumental = (parsed.instrumental as? Boolean) ?: false
     val source = (parsed.source as? String).orEmpty()
-    parseLrcToWebLines(synced, plain, source)
+    if (instrumental && synced.isNullOrBlank() && plain.isNullOrBlank()) {
+        WebLyricsState(emptyList(), isSynced = false, isInstrumental = true, source = source)
+    } else {
+        parseLrcToWebLines(synced, plain, source)
+    }
 }.getOrElse { WebLyricsState() }
 
 private data class WebUser(
@@ -552,6 +558,7 @@ private fun SangeetWebApp() {
         val scope = rememberCoroutineScope()
         val audioPlayer = remember { Audio() }
         val bitmapCache = remember { mutableStateMapOf<String, ImageBitmap?>() }
+        val lyricsCache = remember { mutableStateMapOf<String, WebLyricsState>() }
 
         var currentRoute by remember { mutableStateOf(WebRoute.Home) }
         var selectedMoodQuery by remember { mutableStateOf(HOME_MOOD_CHIPS.first().first) }
@@ -689,10 +696,19 @@ private fun SangeetWebApp() {
             recentItems = updatedRecent
             saveStoredItems(RECENT_STORAGE_KEY, updatedRecent)
 
-            // Fetch real synced/plain lyrics for every song
-            lyricsState = WebLyricsState(isLoading = true)
-            scope.launch {
-                lyricsState = fetchLyricsFromApi(item.title, item.subtitle)
+            // Fetch real synced/plain/instrumental lyrics with client-side memory cache
+            val cachedLyrics = lyricsCache[item.id]
+            if (cachedLyrics != null) {
+                lyricsState = cachedLyrics
+            } else {
+                lyricsState = WebLyricsState(isLoading = true)
+                scope.launch {
+                    val fetched = fetchLyricsFromApi(item.title, item.subtitle)
+                    lyricsCache[item.id] = fetched
+                    if (activeTrack?.id == item.id) {
+                        lyricsState = fetched
+                    }
+                }
             }
 
             // Play synchronously via same-origin /api/audio proxy (preserves user-gesture unlock & avoids IP 403)
@@ -1381,6 +1397,10 @@ private fun SangeetWebApp() {
                                 if (lyricsState.isLoading) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         CircularProgressIndicator(color = WebWinter.IceHighlight)
+                                    }
+                                } else if (lyricsState.isInstrumental) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text("Instrumental track — enjoy the music", color = WebWinter.IceHighlight, fontSize = 14.sp)
                                     }
                                 } else if (lyricsState.lines.isEmpty()) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
