@@ -681,7 +681,7 @@ private fun SangeetWebApp() {
             isPlaying = false
             currentTimeSec = 0.0
             durationSec = 0.0
-            currentEmbedUrl = null
+            currentEmbedUrl = "https://www.youtube.com/embed/${encodeURIComponent(item.id)}?autoplay=1&enablejsapi=1"
             audioPlayer.pause()
             clearEmbedFrame()
 
