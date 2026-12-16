@@ -21,6 +21,11 @@ const CLIENTS = [
     userAgent: "com.google.android.youtube/20.10.38 (Linux; U; Android 15)",
   },
   {
+    clientName: "WEB_EMBEDDED_PLAYER",
+    clientVersion: "1.20241120.01.00",
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+  },
+  {
     clientName: "ANDROID_VR",
     clientVersion: "1.61.48",
     deviceMake: "Oculus",
@@ -35,11 +40,30 @@ const CLIENTS = [
 const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB keeps every Vercel response well under 4.5 MB
 const streamUrlCache = new Map();
 
+async function fetchVisitorData() {
+  try {
+    const r = await fetch("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        context: { client: { clientName: "WEB_REMIX", clientVersion: "1.20241120.01.00", hl: "en", gl: "US" } },
+      }),
+      signal: AbortSignal.timeout(3000),
+    });
+    const d = await r.json();
+    return d?.responseContext?.visitorData || null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveAudioStream(videoId) {
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now()) {
     return cached;
   }
+
+  const visitorData = await fetchVisitorData();
 
   for (const playerUrl of INNERTUBE_PLAYER_URLS) {
     for (const client of CLIENTS) {
@@ -49,6 +73,7 @@ async function resolveAudioStream(videoId) {
           headers: {
             "Content-Type": "application/json",
             "User-Agent": client.userAgent,
+            ...(visitorData ? { "X-Goog-Visitor-Id": visitorData } : {}),
           },
           body: JSON.stringify({
             context: {
@@ -59,9 +84,11 @@ async function resolveAudioStream(videoId) {
                 deviceModel: client.deviceModel,
                 osName: client.osName,
                 osVersion: client.osVersion,
+                visitorData: visitorData || undefined,
                 hl: "en",
                 gl: "US",
               },
+              thirdParty: { embedUrl: "https://www.youtube.com/" },
             },
             videoId,
             contentCheckOk: true,
