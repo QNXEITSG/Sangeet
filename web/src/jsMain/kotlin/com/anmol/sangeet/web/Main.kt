@@ -114,19 +114,19 @@ import org.khronos.webgl.Int8Array
 import org.w3c.dom.Audio
 import org.w3c.dom.HTMLIFrameElement
 
-// --- Winter Theme Tokens (Roadmap 2.5 U0) ---
+// --- Winter Theme Tokens (matched to Reference Mockup + Winter Crystal) ---
 private object WebWinter {
-    val BgBrush = Brush.verticalGradient(listOf(Color(0xFF0A1418), Color(0xFF101E24), Color(0xFF0B1216)))
+    val BgBrush = Brush.verticalGradient(listOf(Color(0xFF1B2329), Color(0xFF141B20), Color(0xFF0E1317)))
     val AmberBrush = Brush.horizontalGradient(listOf(Color(0xFFFFB300), Color(0xFFFF6F00)))
     val Amber = Color(0xFFFFB300)
     val IceHighlight = Color(0xFFDDF8FF)
-    val GlassFill = Color.White.copy(alpha = 0.10f)
-    val GlassMuted = Color.White.copy(alpha = 0.06f)
-    val BorderStart = Color.White.copy(alpha = 0.40f)
-    val BorderEnd = Color.White.copy(alpha = 0.05f)
+    val GlassFill = Color(0xFF1E262C).copy(alpha = 0.85f)
+    val GlassMuted = Color(0xFF232B30).copy(alpha = 0.78f)
+    val BorderStart = Color.White.copy(alpha = 0.28f)
+    val BorderEnd = Color.White.copy(alpha = 0.06f)
     val UnreadDot = Color(0xFFFF3B30)
     val TextPrimary = Color(0xFFF8FAFC)
-    val TextSecondary = Color(0xFFA8B8C0)
+    val TextSecondary = Color(0xFF9AA7B0)
 }
 
 // --- Single Source of Truth for Credits (Roadmap 2.5 U6) ---
@@ -351,6 +351,34 @@ private fun fallbackGradientFor(seed: String): List<Color> {
         listOf(Color(0xFFEC4899), Color(0xFF4A1D3D)),
     )
     return palettes[abs(seed.hashCode()) % palettes.size]
+}
+
+@Composable
+private fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(20.dp)) {
+        val w = size.width; val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.5f, h * 0.12f)
+            cubicTo(w * 0.28f, h * 0.12f, w * 0.22f, h * 0.35f, w * 0.22f, h * 0.58f)
+            lineTo(w * 0.14f, h * 0.74f)
+            lineTo(w * 0.86f, h * 0.74f)
+            lineTo(w * 0.78f, h * 0.58f)
+            cubicTo(w * 0.78f, h * 0.35f, w * 0.72f, h * 0.12f, w * 0.5f, h * 0.12f)
+            close()
+        }
+        drawPath(path, color, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+        drawArc(color, 0f, 180f, false, topLeft = Offset(w * 0.38f, h * 0.76f), size = Size(w * 0.24f, h * 0.14f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(19.dp)) {
+        val r = size.minDimension * 0.32f
+        val c = Offset(size.width * 0.42f, size.height * 0.42f)
+        drawCircle(color, radius = r, center = c, style = Stroke(1.7.dp.toPx()))
+        drawLine(color, start = Offset(c.x + r * 0.72f, c.y + r * 0.72f), end = Offset(size.width * 0.88f, size.height * 0.88f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+    }
 }
 
 @Composable
@@ -857,7 +885,7 @@ private fun SangeetWebApp() {
                                 }
 
                                 TextButton(onClick = { showSearchBar = !showSearchBar; currentRoute = WebRoute.Search }) {
-                                    Text("Search", color = WebWinter.IceHighlight, fontSize = 13.sp)
+                                    SearchVectorIcon(color = WebWinter.IceHighlight)
                                 }
 
                                 Box(
@@ -871,13 +899,13 @@ private fun SangeetWebApp() {
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("Bell", color = WebWinter.TextPrimary, fontSize = 11.sp)
+                                    BellVectorIcon(color = WebWinter.TextPrimary)
                                     if (hasUnreadBell) {
                                         Box(
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .align(Alignment.TopEnd)
-                                                .offset(x = (-6).dp, y = 6.dp)
+                                                .offset(x = (-10).dp, y = 10.dp)
                                                 .clip(CircleShape)
                                                 .background(WebWinter.UnreadDot),
                                         )
@@ -944,19 +972,8 @@ private fun SangeetWebApp() {
                                             .verticalScroll(rememberScrollState()),
                                         verticalArrangement = Arrangement.spacedBy(18.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text("RECOMMENDED MIXES", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
-                                            TextButton(onClick = { currentRoute = WebRoute.Search }) {
-                                                Text("Discover →", color = WebWinter.IceHighlight, fontSize = 13.sp)
-                                            }
-                                        }
-
                                         when (val st = feedState) {
-                                            is WebFeedState.Loading -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                                            is WebFeedState.Loading -> Box(Modifier.fillMaxWidth().height(210.dp), contentAlignment = Alignment.Center) {
                                                 CircularProgressIndicator(color = WebWinter.IceHighlight)
                                             }
                                             is WebFeedState.Empty -> Text(st.message, color = WebWinter.TextSecondary)
@@ -965,43 +982,70 @@ private fun SangeetWebApp() {
                                                 Button(onClick = { refreshEpoch += 1 }) { Text("Retry") }
                                             }
                                             is WebFeedState.Loaded -> {
-                                                LazyRow(
+                                                val heroItem = st.items.firstOrNull()
+                                                val restItems = st.items.drop(1).take(9)
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                                    contentPadding = PaddingValues(end = 16.dp),
+                                                    verticalAlignment = Alignment.Bottom,
                                                 ) {
-                                                    items(st.items.take(10), key = { it.id }) { item ->
+                                                    if (heroItem != null) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .width(190.dp)
-                                                                .height(230.dp)
+                                                                .width(178.dp)
+                                                                .height(226.dp)
                                                                 .clip(RoundedCornerShape(24.dp))
                                                                 .background(WebWinter.GlassFill)
-                                                                .clickable { playTrack(item, st.items) },
+                                                                .clickable { playTrack(heroItem, st.items) },
                                                         ) {
-                                                            SafeWebArt(
-                                                                title = item.title,
-                                                                thumbnailUrl = item.thumbnailUrl,
-                                                                bitmapCache = bitmapCache,
-                                                                modifier = Modifier.fillMaxSize(),
-                                                            )
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.80f))),
-                                                            )
-                                                            Column(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).padding(end = 38.dp)) {
-                                                                Text(item.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                                Text(item.subtitle, color = WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            SafeWebArt(heroItem.title, heroItem.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
+                                                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
+                                                            Column(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).padding(end = 40.dp)) {
+                                                                Text(heroItem.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                Text(heroItem.subtitle, color = WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                             }
                                                             Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomEnd)
-                                                                    .padding(12.dp)
-                                                                    .size(34.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(Color.White),
+                                                                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(36.dp).clip(CircleShape).background(Color.White),
                                                                 contentAlignment = Alignment.Center,
-                                                            ) { Text("▶", color = Color.Black, fontSize = 12.sp) }
+                                                            ) { Text("▶", color = WebWinter.Amber, fontSize = 13.sp) }
+                                                        }
+                                                    }
+
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.clickable { currentRoute = WebRoute.Search }.padding(start = 6.dp, bottom = 2.dp),
+                                                        ) {
+                                                            Text("Discover", color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                                                            Text("→", color = Color.White, fontSize = 18.sp)
+                                                        }
+                                                        LazyRow(
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                            contentPadding = PaddingValues(end = 12.dp),
+                                                        ) {
+                                                            items(restItems, key = { it.id }) { item ->
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .width(138.dp)
+                                                                        .height(166.dp)
+                                                                        .clip(RoundedCornerShape(22.dp))
+                                                                        .background(WebWinter.GlassFill)
+                                                                        .clickable { playTrack(item, st.items) },
+                                                                ) {
+                                                                    SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
+                                                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
+                                                                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).padding(end = 34.dp)) {
+                                                                        Text(item.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                        Text(item.subtitle, color = WebWinter.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                    }
+                                                                    Box(
+                                                                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(30.dp).clip(CircleShape).background(Color.White),
+                                                                        contentAlignment = Alignment.Center,
+                                                                    ) { Text("▶", color = WebWinter.Amber, fontSize = 11.sp) }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1035,27 +1079,28 @@ private fun SangeetWebApp() {
                                                 items(recentItems, key = { it.id }) { item ->
                                                     Box(
                                                         modifier = Modifier
-                                                            .width(136.dp)
-                                                            .height(156.dp)
+                                                            .width(148.dp)
+                                                            .height(106.dp)
                                                             .clip(RoundedCornerShape(20.dp))
                                                             .background(WebWinter.GlassFill)
                                                             .clickable { playTrack(item, recentItems) },
                                                     ) {
                                                         SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
-                                                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))))
+                                                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.82f))))
+                                                        Box(
+                                                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.White),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) { Text("▶", color = WebWinter.Amber, fontSize = 10.sp) }
                                                         Text(
                                                             text = item.title,
                                                             color = Color.White,
-                                                            fontSize = 12.sp,
+                                                            fontFamily = FontFamily.Cursive,
+                                                            fontSize = 15.sp,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 2,
+                                                            maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 40.dp, bottom = 10.dp),
+                                                            modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
                                                         )
-                                                        Box(
-                                                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.White),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) { Text("▶", color = Color.Black, fontSize = 10.sp) }
                                                     }
                                                 }
                                             }
@@ -1176,62 +1221,55 @@ private fun SangeetWebApp() {
                         }
                     }
 
-                    // Module U4: Docked Winter Glass MiniPlayer
+                    // Module U4: Docked Winter Glass MiniPlayer (clean pill matching reference)
                     activeTrack?.let { track ->
                         val dur = durationSec.coerceAtLeast(1.0)
                         val progress = (currentTimeSec / dur).toFloat().coerceIn(0f, 1f)
                         WinterGlassBox(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
                                 .clickable { isMiniPlayerOpen = true },
-                            shape = RoundedCornerShape(28.dp),
+                            shape = RoundedCornerShape(24.dp),
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    SafeWebArt(track.title, track.thumbnailUrl, bitmapCache, Modifier.size(44.dp))
+                                    SafeWebArt(track.title, track.thumbnailUrl, bitmapCache, Modifier.size(46.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(track.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(playbackError ?: track.subtitle, color = if (playbackError != null) WebWinter.UnreadDot else WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(playbackError ?: track.subtitle, color = if (playbackError != null) WebWinter.UnreadDot else WebWinter.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    if (!isCompact) {
-                                        TextButton(onClick = { skipRelative(-1) }) { Text("Prev", color = Color.White, fontSize = 12.sp) }
-                                        TextButton(onClick = { seekBySec(-10.0) }) { Text("-10s", color = WebWinter.TextSecondary, fontSize = 12.sp) }
-                                    }
-                                    WebCrystalButton(
-                                        onClick = {
-                                            if (isResolvingAudio) return@WebCrystalButton
-                                            if (usingEmbedFallback) {
-                                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                                else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                            } else if (isPlaying) {
-                                                audioPlayer.pause(); isPlaying = false
-                                            } else if (audioPlayer.src.isNotBlank()) {
-                                                audioPlayer.play(); isPlaying = true
-                                            } else {
-                                                playTrack(track)
-                                            }
-                                        },
-                                        size = 44.dp,
-                                        isPlaying = isPlaying,
-                                        trackSeed = track.id,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .clickable {
+                                                if (isResolvingAudio) return@clickable
+                                                if (usingEmbedFallback) {
+                                                    if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
+                                                    else { sendEmbedCommand("playVideo"); isPlaying = true }
+                                                } else if (isPlaying) {
+                                                    audioPlayer.pause(); isPlaying = false
+                                                } else if (audioPlayer.src.isNotBlank()) {
+                                                    audioPlayer.play(); isPlaying = true
+                                                } else {
+                                                    playTrack(track)
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = Color.White, fontSize = 13.sp)
+                                        Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = WebWinter.Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
-                                    if (!isCompact) {
-                                        TextButton(onClick = { seekBySec(+10.0) }) { Text("+10s", color = WebWinter.TextSecondary, fontSize = 12.sp) }
-                                    }
-                                    TextButton(onClick = { skipRelative(+1) }) { Text("Next", color = Color.White, fontSize = 12.sp) }
-                                    TextButton(onClick = { isMiniPlayerOpen = true }) { Text("Open", color = WebWinter.Amber, fontSize = 12.sp) }
                                 }
                                 LinearProgressIndicator(
                                     progress = { progress },
                                     color = WebWinter.Amber,
-                                    trackColor = Color.White.copy(alpha = 0.15f),
+                                    trackColor = Color.White.copy(alpha = 0.12f),
                                     modifier = Modifier.fillMaxWidth().height(2.dp),
                                 )
                             }
@@ -1283,19 +1321,19 @@ private fun SangeetWebApp() {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OutlinedButton(onClick = { isMiniPlayerOpen = false }) { Text("⌄ Collapse") }
-                            Text("PLAYING", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
-                            OutlinedButton(onClick = { showLyricsInPlayer = !showLyricsInPlayer }) {
-                                Text(if (showLyricsInPlayer) "Art" else "Lyrics")
+                            TextButton(onClick = { isMiniPlayerOpen = false }) { Text("<", color = Color.White, fontSize = 20.sp) }
+                            Text("PLAYING", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
+                            TextButton(onClick = { showLyricsInPlayer = !showLyricsInPlayer }) {
+                                Text(if (showLyricsInPlayer) "Art" else "Lyrics", color = WebWinter.IceHighlight, fontSize = 12.sp)
                             }
                         }
 
                         if (!showLyricsInPlayer) {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                SafeWebArt(miniTrack.title, miniTrack.thumbnailUrl, bitmapCache, Modifier.size(220.dp))
+                                SafeWebArt(miniTrack.title, miniTrack.thumbnailUrl, bitmapCache, Modifier.size(250.dp))
                             }
                         } else {
-                            WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().height(200.dp)) {
+                            WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().height(250.dp)) {
                                 Column(
                                     modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1308,14 +1346,17 @@ private fun SangeetWebApp() {
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Text(miniTrack.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${miniTrack.subtitle} ✓", color = WebWinter.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(miniTrack.subtitle, color = WebWinter.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("✓", color = WebWinter.Amber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
                                     for (s in 1..5) {
                                         Text(
@@ -1330,6 +1371,12 @@ private fun SangeetWebApp() {
                                         )
                                     }
                                 }
+                                Text(
+                                    text = if (trackRating > 0) "$trackRating/5" else "Tap to rate",
+                                    color = WebWinter.TextSecondary,
+                                    fontFamily = FontFamily.Cursive,
+                                    fontSize = 13.sp,
+                                )
                             }
                             TextButton(
                                 onClick = {
@@ -1337,43 +1384,48 @@ private fun SangeetWebApp() {
                                     likedItems = updated
                                     saveStoredItems(LIKED_STORAGE_KEY, updated)
                                 },
+                                modifier = Modifier.align(Alignment.BottomEnd),
                             ) {
                                 Text(if (isLiked) "♥" else "♡", color = if (isLiked) WebWinter.Amber else Color.White, fontSize = 22.sp)
                             }
                         }
 
-                        // Waveform Scrubber
+                        // Waveform Scrubber with inline timestamps (1:54 [waveform] 3:35)
                         val frac = if (durationSec > 0.0) (currentTimeSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp)
-                                .pointerInput(durationSec) {
-                                    detectTapGestures { off ->
-                                        val targetFrac = (off.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                        val target = if (durationSec > 0.0) targetFrac * durationSec else targetFrac * 180.0
-                                        seekToSec(target)
-                                    }
-                                },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            val bw = size.width / (bars.size * 1.6f)
-                            val gap = bw * 0.6f
-                            bars.forEachIndexed { idx, amp ->
-                                val x = idx * (bw + gap)
-                                val h = size.height * amp
-                                val y = (size.height - h) / 2f
-                                val played = (idx.toFloat() / bars.size.toFloat()) <= frac
-                                drawRoundRect(
-                                    color = if (played) WebWinter.Amber else Color.White.copy(alpha = 0.28f),
-                                    topLeft = Offset(x, y),
-                                    size = Size(bw, h),
-                                    cornerRadius = CornerRadius(bw / 2f, bw / 2f),
-                                )
+                            Text(formatDuration(currentTimeSec), color = WebWinter.TextSecondary, fontSize = 11.sp)
+                            Canvas(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .pointerInput(durationSec) {
+                                        detectTapGestures { off ->
+                                            val targetFrac = (off.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                            val target = if (durationSec > 0.0) targetFrac * durationSec else targetFrac * 180.0
+                                            seekToSec(target)
+                                        }
+                                    },
+                            ) {
+                                val bw = size.width / (bars.size * 1.6f)
+                                val gap = bw * 0.6f
+                                bars.forEachIndexed { idx, amp ->
+                                    val x = idx * (bw + gap)
+                                    val h = size.height * amp
+                                    val y = (size.height - h) / 2f
+                                    val played = (idx.toFloat() / bars.size.toFloat()) <= frac
+                                    drawRoundRect(
+                                        color = if (played) WebWinter.Amber else Color.White.copy(alpha = 0.25f),
+                                        topLeft = Offset(x, y),
+                                        size = Size(bw, h),
+                                        cornerRadius = CornerRadius(bw / 2f, bw / 2f),
+                                    )
+                                }
                             }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(formatDuration(currentTimeSec), color = WebWinter.TextSecondary, fontSize = 12.sp)
-                            Text(if (durationSec > 0.0) formatDuration(durationSec) else "--:--", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                            Text(if (durationSec > 0.0) formatDuration(durationSec) else "--:--", color = WebWinter.TextSecondary, fontSize = 11.sp)
                         }
 
                         // Crystal Transport Controls
