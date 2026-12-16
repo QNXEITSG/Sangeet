@@ -1,0 +1,31 @@
+{
+  "brand": {
+    "name": "Vidya",
+    "tagline": "Made with love by Vidya"
+  },
+  "developer": {
+    "name": "Anmol Srivastava",
+    "role": "Developer",
+    "github": {
+      "handle": "QNXEITSG",
+      "url": "https://github.com/QNXEITSG"
+    },
+    "instagram": {
+      "handle": "this.is.rishav",
+      "url": "https://www.instagram.com/this.is.rishav"
+    }
+  },
+  "contributors": [
+    {
+      "name": "Sachin Vishwakarma",
+      "role": "Contributor",
+      "instagram": {
+        "handle": "pvt_sachin_vishwakarma",
+        "url": "https://www.instagram.com/pvt_sachin_vishwakarma"
+      }
+    }
+  ],
+  "contact": {
+    "email": null
+  }
+}

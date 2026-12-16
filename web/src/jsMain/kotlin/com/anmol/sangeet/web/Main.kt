@@ -1,35 +1,53 @@
 package com.anmol.sangeet.web
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -47,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,19 +75,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeViewport
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
 import kotlinx.browser.document
 import kotlinx.browser.localStorage
 import kotlinx.browser.window
@@ -80,11 +114,43 @@ import org.khronos.webgl.Int8Array
 import org.w3c.dom.Audio
 import org.w3c.dom.HTMLIFrameElement
 
+// --- Winter Theme Tokens (Roadmap 2.5 U0) ---
+private object WebWinter {
+    val BgBrush = Brush.verticalGradient(listOf(Color(0xFF0A1418), Color(0xFF101E24), Color(0xFF0B1216)))
+    val AmberBrush = Brush.horizontalGradient(listOf(Color(0xFFFFB300), Color(0xFFFF6F00)))
+    val Amber = Color(0xFFFFB300)
+    val IceHighlight = Color(0xFFDDF8FF)
+    val GlassFill = Color.White.copy(alpha = 0.10f)
+    val GlassMuted = Color.White.copy(alpha = 0.06f)
+    val BorderStart = Color.White.copy(alpha = 0.40f)
+    val BorderEnd = Color.White.copy(alpha = 0.05f)
+    val UnreadDot = Color(0xFFFF3B30)
+    val TextPrimary = Color(0xFFF8FAFC)
+    val TextSecondary = Color(0xFFA8B8C0)
+}
+
+// --- Single Source of Truth for Credits (Roadmap 2.5 U6) ---
+private object WebCredits {
+    const val BRAND_NAME = "Vidya"
+    const val DEV_NAME = "Anmol Srivastava"
+    const val DEV_ROLE = "Developer"
+    const val DEV_GITHUB_HANDLE = "QNXEITSG"
+    const val DEV_GITHUB_URL = "https://github.com/QNXEITSG"
+    const val DEV_REPO_URL = "https://github.com/QNXEITSG/Sangeet"
+    const val DEV_IG_HANDLE = "this.is.rishav"
+    const val DEV_IG_URL = "https://www.instagram.com/this.is.rishav"
+    const val CONTRIB_NAME = "Sachin Vishwakarma"
+    const val CONTRIB_ROLE = "Contributor"
+    const val CONTRIB_IG_HANDLE = "pvt_sachin_vishwakarma"
+    const val CONTRIB_IG_URL = "https://www.instagram.com/pvt_sachin_vishwakarma"
+}
+
 private enum class WebRoute(val label: String) {
     Home("Home"),
     Search("Search"),
     Library("Library"),
     Jam("Jam"),
+    Developers("Developers"),
 }
 
 private data class WebMediaItem(
@@ -106,6 +172,12 @@ private data class StreamTarget(
     val embedUrl: String?,
 )
 
+private data class WebUser(
+    val name: String,
+    val email: String,
+    val picture: String? = null,
+)
+
 private val HOME_MOOD_CHIPS = listOf(
     "Top Global Hits" to "Top Hits",
     "Bollywood Romantic Hits" to "Bollywood",
@@ -119,13 +191,8 @@ private const val LIKED_STORAGE_KEY = "sangeet_web_liked_v1"
 private const val RECENT_STORAGE_KEY = "sangeet_web_recent_v1"
 private const val USER_STORAGE_KEY = "sangeet_web_user_v1"
 private const val GUEST_STORAGE_KEY = "sangeet_web_guest_v1"
+private const val RATINGS_STORAGE_KEY = "sangeet_web_ratings_v1"
 private const val GOOGLE_CLIENT_ID = "755182860612-cs4jtogjn1eu4tsqm882emhe2nh9s01m.apps.googleusercontent.com"
-
-private data class WebUser(
-    val name: String,
-    val email: String,
-    val picture: String? = null,
-)
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
@@ -135,6 +202,13 @@ fun main() {
 }
 
 private external fun encodeURIComponent(str: String): String
+
+private fun openExternalLink(url: String) {
+    val opened = window.open(url, "_blank", "noopener,noreferrer")
+    if (opened == null) {
+        runCatching { window.navigator.clipboard.writeText(url) }
+    }
+}
 
 private fun loadStoredItems(key: String): List<WebMediaItem> = runCatching {
     val raw = localStorage.getItem(key) ?: return emptyList()
@@ -159,6 +233,21 @@ private fun saveStoredItems(key: String, items: List<WebMediaItem>) {
             obj
         }.toTypedArray()
         localStorage.setItem(key, JSON.stringify(jsArray))
+    }
+}
+
+private fun loadRatingsMap(): Map<String, Int> = runCatching {
+    val raw = localStorage.getItem(RATINGS_STORAGE_KEY) ?: return emptyMap()
+    val obj = JSON.parse<dynamic>(raw)
+    val keys = js("Object.keys")(obj) as Array<String>
+    keys.associateWith { k -> (obj[k] as? Number)?.toInt() ?: 0 }
+}.getOrElse { emptyMap() }
+
+private fun saveRatingsMap(map: Map<String, Int>) {
+    runCatching {
+        val obj: dynamic = js("({})")
+        map.forEach { (k, v) -> obj[k] = v }
+        localStorage.setItem(RATINGS_STORAGE_KEY, JSON.stringify(obj))
     }
 }
 
@@ -211,9 +300,7 @@ private fun startGoogleOAuth() {
 private suspend fun fetchTracksFromApi(query: String): Result<List<WebMediaItem>> = runCatching {
     val encoded = encodeURIComponent(query.trim())
     val resp = window.fetch("/api/search?q=$encoded").await()
-    if (!resp.ok) {
-        throw IllegalStateException("API error HTTP ${resp.status}")
-    }
+    if (!resp.ok) throw IllegalStateException("API error HTTP ${resp.status}")
     val text = resp.text().await()
     val parsed = JSON.parse<dynamic>(text)
     val rawItems = parsed.items as? Array<dynamic> ?: emptyArray()
@@ -229,16 +316,12 @@ private suspend fun fetchTracksFromApi(query: String): Result<List<WebMediaItem>
 private suspend fun fetchStreamTarget(videoId: String): Result<StreamTarget> = runCatching {
     val encoded = encodeURIComponent(videoId.trim())
     val resp = window.fetch("/api/stream?id=$encoded").await()
-    if (!resp.ok) {
-        throw IllegalStateException("Stream error HTTP ${resp.status}")
-    }
+    if (!resp.ok) throw IllegalStateException("Stream error HTTP ${resp.status}")
     val text = resp.text().await()
     val parsed = JSON.parse<dynamic>(text)
     val directUrl = (parsed.url as? String)?.takeIf { it.isNotBlank() }
     val embedUrl = (parsed.embedUrl as? String)?.takeIf { it.isNotBlank() }
-    if (directUrl == null && embedUrl == null) {
-        throw IllegalStateException("No playable stream")
-    }
+    if (directUrl == null && embedUrl == null) throw IllegalStateException("No playable stream")
     StreamTarget(directUrl = directUrl, embedUrl = embedUrl)
 }
 
@@ -261,13 +344,83 @@ private fun formatDuration(seconds: Double): String {
 
 private fun fallbackGradientFor(seed: String): List<Color> {
     val palettes = listOf(
-        listOf(Color(0xFF1DB954), Color(0xFF123524)),
-        listOf(Color(0xFF3B82F6), Color(0xFF1E293B)),
-        listOf(Color(0xFFEC4899), Color(0xFF4A1D3D)),
+        listOf(Color(0xFF0EA5E9), Color(0xFF0F172A)),
+        listOf(Color(0xFF1DB954), Color(0xFF0B2919)),
         listOf(Color(0xFFF59E0B), Color(0xFF451A03)),
         listOf(Color(0xFF8B5CF6), Color(0xFF2E1065)),
+        listOf(Color(0xFFEC4899), Color(0xFF4A1D3D)),
     )
     return palettes[abs(seed.hashCode()) % palettes.size]
+}
+
+@Composable
+private fun WinterGlassBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(24.dp),
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val border = Brush.linearGradient(listOf(WebWinter.BorderStart, WebWinter.BorderEnd))
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(WebWinter.GlassFill)
+            .border(1.dp, border, shape),
+        content = content,
+    )
+}
+
+@Composable
+private fun WebCrystalButton(
+    onClick: () -> Unit,
+    size: Dp = 56.dp,
+    isPlaying: Boolean = false,
+    isPrimary: Boolean = true,
+    trackSeed: String = "",
+    icon: @Composable () -> Unit,
+) {
+    val rotation = if (isPrimary && isPlaying) {
+        val transition = rememberInfiniteTransition(label = "webCrystal")
+        val deg by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "webCrystalDeg",
+        )
+        deg
+    } else {
+        0f
+    }
+
+    WinterGlassBox(
+        modifier = Modifier
+            .size(size)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.68f).align(Alignment.Center)) {
+            val r = this.size.minDimension * 0.45f
+            val angleRad = (60.0 * PI / 180.0).toFloat()
+            val dx = sin(angleRad)
+            val dy = cos(angleRad)
+            val arm = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(0f, -r)
+                val branchY = -r * 0.55f
+                val branchLen = r * 0.28f
+                moveTo(0f, branchY)
+                lineTo(-branchLen * dx, branchY - branchLen * dy)
+                moveTo(0f, branchY)
+                lineTo(branchLen * dx, branchY - branchLen * dy)
+            }
+            for (i in 0 until 6) {
+                rotate(rotation + i * 60f, pivot = center) {
+                    val p = Path().apply { addPath(arm, center) }
+                    drawPath(p, Color.White.copy(alpha = if (isPrimary) 0.50f else 0.30f), style = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
+        }
+        Box(modifier = Modifier.align(Alignment.Center)) { icon() }
+    }
 }
 
 @Composable
@@ -291,7 +444,7 @@ private fun SafeWebArt(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Brush.linearGradient(fallbackGradientFor(title))),
         contentAlignment = Alignment.Center,
     ) {
@@ -304,12 +457,7 @@ private fun SafeWebArt(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Text(
-                text = title.take(1).uppercase(),
-                color = Color.White,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Text(title.take(1).uppercase(), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -317,11 +465,11 @@ private fun SafeWebArt(
 @Composable
 private fun SangeetWebApp() {
     val colorScheme = darkColorScheme(
-        primary = Color(0xFF1DB954),
-        background = Color(0xFF121212),
-        surface = Color(0xFF181818),
-        onBackground = Color.White,
-        onSurface = Color.White,
+        primary = WebWinter.Amber,
+        background = Color(0xFF0A1418),
+        surface = Color(0xFF101E24),
+        onBackground = WebWinter.TextPrimary,
+        onSurface = WebWinter.TextPrimary,
     )
 
     MaterialTheme(colorScheme = colorScheme) {
@@ -332,6 +480,7 @@ private fun SangeetWebApp() {
         var currentRoute by remember { mutableStateOf(WebRoute.Home) }
         var selectedMoodQuery by remember { mutableStateOf(HOME_MOOD_CHIPS.first().first) }
         var searchQuery by remember { mutableStateOf("") }
+        var showSearchBar by remember { mutableStateOf(false) }
         var refreshEpoch by remember { mutableIntStateOf(0) }
         var feedState by remember { mutableStateOf<WebFeedState>(WebFeedState.Loading) }
 
@@ -347,6 +496,7 @@ private fun SangeetWebApp() {
         var durationSec by remember { mutableDoubleStateOf(0.0) }
         var volume by remember { mutableFloatStateOf(0.85f) }
         var isMiniPlayerOpen by remember { mutableStateOf(false) }
+        var showLyricsInPlayer by remember { mutableStateOf(false) }
 
         val eqFreqs = remember { listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz") }
         var eqEnabled by remember { mutableStateOf(false) }
@@ -355,12 +505,15 @@ private fun SangeetWebApp() {
 
         var likedItems by remember { mutableStateOf(loadStoredItems(LIKED_STORAGE_KEY)) }
         var recentItems by remember { mutableStateOf(loadStoredItems(RECENT_STORAGE_KEY)) }
+        var ratingsMap by remember { mutableStateOf(loadRatingsMap()) }
         var jamRoomCode by remember { mutableStateOf("") }
         var jamStatusText by remember { mutableStateOf("Not connected") }
 
         var currentUser by remember { mutableStateOf(loadStoredUser()) }
         var isGuest by remember { mutableStateOf(localStorage.getItem(GUEST_STORAGE_KEY) == "true") }
         var authStatusMessage by remember { mutableStateOf<String?>(null) }
+        var hasUnreadBell by remember { mutableStateOf(true) }
+        var showNotifications by remember { mutableStateOf(false) }
 
         LaunchedEffect(Unit) {
             val hash = window.location.hash
@@ -409,7 +562,7 @@ private fun SangeetWebApp() {
             iframe.setAttribute("allow", "autoplay; encrypted-media")
             iframe.setAttribute(
                 "style",
-                "position:fixed;bottom:96px;right:16px;width:240px;height:135px;border:0;border-radius:12px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
+                "position:fixed;bottom:104px;right:16px;width:220px;height:124px;border:0;border-radius:14px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
             )
             iframe.onload = {
                 iframe.contentWindow?.postMessage("""{"event":"listening","id":1}""", "*")
@@ -440,14 +593,10 @@ private fun SangeetWebApp() {
             }
         }
 
-        fun seekBySec(deltaSec: Double) {
-            seekToSec(currentTimeSec + deltaSec)
-        }
+        fun seekBySec(deltaSec: Double) = seekToSec(currentTimeSec + deltaSec)
 
         fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null) {
-            if (sourceList != null && sourceList.isNotEmpty()) {
-                queue = sourceList
-            }
+            if (sourceList != null && sourceList.isNotEmpty()) queue = sourceList
             activeTrack = item
             playbackError = null
             isResolvingAudio = true
@@ -459,7 +608,7 @@ private fun SangeetWebApp() {
             audioPlayer.removeAttribute("src")
             clearEmbedFrame()
 
-            val updatedRecent = (listOf(item) + recentItems.filterNot { it.id == item.id }).take(30)
+            val updatedRecent = (listOf(item) + recentItems.filterNot { it.id == item.id }).take(20)
             recentItems = updatedRecent
             saveStoredItems(RECENT_STORAGE_KEY, updatedRecent)
 
@@ -472,10 +621,7 @@ private fun SangeetWebApp() {
                             audioPlayer.src = direct
                             audioPlayer.volume = volume.toDouble()
                             audioPlayer.play().then(
-                                onFulfilled = {
-                                    isResolvingAudio = false
-                                    isPlaying = true
-                                },
+                                onFulfilled = { isResolvingAudio = false; isPlaying = true },
                                 onRejected = {
                                     if (target.embedUrl != null) {
                                         mountEmbedFrame(target.embedUrl)
@@ -484,7 +630,7 @@ private fun SangeetWebApp() {
                                     } else {
                                         isResolvingAudio = false
                                         isPlaying = false
-                                        playbackError = "Browser blocked autoplay; tap Play"
+                                        playbackError = "Tap Play to start"
                                     }
                                 },
                             )
@@ -534,22 +680,14 @@ private fun SangeetWebApp() {
             window.addEventListener("message", msgListener)
             audioPlayer.ontimeupdate = {
                 currentTimeSec = audioPlayer.currentTime
-                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) {
-                    durationSec = audioPlayer.duration
-                }
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
                 Unit
             }
             audioPlayer.onloadedmetadata = {
-                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) {
-                    durationSec = audioPlayer.duration
-                }
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
                 Unit
             }
-            audioPlayer.onended = {
-                isPlaying = false
-                skipRelative(+1)
-                Unit
-            }
+            audioPlayer.onended = { isPlaying = false; skipRelative(+1); Unit }
             audioPlayer.onerror = { _, _, _, _, _ ->
                 val fallback = currentEmbedUrl
                 if (fallback != null && !usingEmbedFallback) {
@@ -572,20 +710,12 @@ private fun SangeetWebApp() {
 
         LaunchedEffect(searchQuery, selectedMoodQuery, refreshEpoch) {
             val trimmed = searchQuery.trim()
-            val effectiveQuery = if (trimmed.isNotEmpty()) {
-                delay(300L)
-                trimmed
-            } else {
-                selectedMoodQuery
-            }
+            val effectiveQuery = if (trimmed.isNotEmpty()) { delay(300L); trimmed } else selectedMoodQuery
             feedState = WebFeedState.Loading
             fetchTracksFromApi(effectiveQuery)
                 .onSuccess { items ->
                     feedState = if (items.isEmpty()) {
-                        WebFeedState.Empty(
-                            if (trimmed.isEmpty()) "No recommendations available"
-                            else "No results for \"$trimmed\"",
-                        )
+                        WebFeedState.Empty(if (trimmed.isEmpty()) "No mixes available" else "No results for \"$trimmed\"")
                     } else {
                         WebFeedState.Loaded(items)
                     }
@@ -595,12 +725,13 @@ private fun SangeetWebApp() {
                 }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF121212),
-        ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isCompact = maxWidth < 640.dp
+        Surface(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(WebWinter.BgBrush),
+            ) {
+                val isCompact = maxWidth < 680.dp
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -609,16 +740,17 @@ private fun SangeetWebApp() {
                                 modifier = Modifier
                                     .width(220.dp)
                                     .fillMaxHeight()
-                                    .background(Color(0xFF181818))
+                                    .background(Color(0xFF0C171C))
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
                                     text = "Sangeet",
-                                    color = Color.White,
-                                    fontSize = 24.sp,
+                                    color = WebWinter.TextPrimary,
+                                    fontFamily = FontFamily.Cursive,
+                                    fontSize = 28.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 12.dp),
+                                    modifier = Modifier.padding(bottom = 8.dp),
                                 )
                                 WebRoute.entries.forEach { route ->
                                     val selected = route == currentRoute
@@ -626,15 +758,15 @@ private fun SangeetWebApp() {
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(42.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (selected) Color(0xFF2A2A2A) else Color.Transparent)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) WebWinter.GlassFill else Color.Transparent)
                                             .clickable { currentRoute = route }
                                             .padding(horizontal = 12.dp),
                                         contentAlignment = Alignment.CenterStart,
                                     ) {
                                         Text(
                                             text = route.label,
-                                            color = if (selected) Color.White else Color(0xFFB3B3B3),
+                                            color = if (selected) WebWinter.IceHighlight else WebWinter.TextSecondary,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp,
                                         )
@@ -643,70 +775,29 @@ private fun SangeetWebApp() {
 
                                 Spacer(modifier = Modifier.weight(1f))
 
-                                // Account / Google Auth + Guest Mode card
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF222222))
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    val user = currentUser
-                                    if (user != null) {
-                                        Text(
-                                            text = user.name,
-                                            color = Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = user.email,
-                                            color = Color(0xFFB3B3B3),
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        OutlinedButton(
-                                            onClick = {
-                                                currentUser = null
-                                                localStorage.removeItem(USER_STORAGE_KEY)
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text("Sign out", fontSize = 12.sp)
-                                        }
-                                    } else {
-                                        Text(
-                                            text = if (isGuest) "Guest Mode" else "Sign in to Sangeet",
-                                            color = Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        authStatusMessage?.let { msg ->
-                                            Text(msg, color = Color(0xFFFCA5A5), fontSize = 11.sp)
-                                        }
-                                        Button(
-                                            onClick = { startGoogleOAuth() },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFF1DB954),
-                                                contentColor = Color.Black,
-                                            ),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text("Google Sign-In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                        if (!isGuest) {
+                                WinterGlassBox(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val user = currentUser
+                                        if (user != null) {
+                                            Text(user.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(user.email, color = WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             OutlinedButton(
-                                                onClick = {
-                                                    isGuest = true
-                                                    localStorage.setItem(GUEST_STORAGE_KEY, "true")
-                                                },
+                                                onClick = { currentUser = null; localStorage.removeItem(USER_STORAGE_KEY) },
                                                 modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text("Continue as Guest", fontSize = 12.sp)
+                                            ) { Text("Sign out", fontSize = 12.sp) }
+                                        } else {
+                                            Text(if (isGuest) "Guest Mode" else "Sign in", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            authStatusMessage?.let { Text(it, color = WebWinter.UnreadDot, fontSize = 11.sp) }
+                                            Button(
+                                                onClick = { startGoogleOAuth() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = WebWinter.Amber, contentColor = Color.Black),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) { Text("Google Sign-In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                            if (!isGuest) {
+                                                OutlinedButton(
+                                                    onClick = { isGuest = true; localStorage.setItem(GUEST_STORAGE_KEY, "true") },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) { Text("Continue as Guest", fontSize = 12.sp) }
                                             }
                                         }
                                     }
@@ -718,134 +809,282 @@ private fun SangeetWebApp() {
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(16.dp),
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (isCompact) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                            // Module U2: Winter ProfileHeader + Search + Bell
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                val user = currentUser
+                                val initials = (user?.name ?: "G").take(1).uppercase()
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(WebWinter.AmberBrush)
+                                        .clickable { currentRoute = WebRoute.Developers },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("Sangeet", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                    val user = currentUser
-                                    if (user != null) {
-                                        TextButton(
-                                            onClick = {
-                                                currentUser = null
-                                                localStorage.removeItem(USER_STORAGE_KEY)
-                                            },
-                                        ) {
-                                            Text("${user.name.substringBefore(" ")} • Sign out", color = Color(0xFF1DB954), fontSize = 12.sp)
-                                        }
-                                    } else {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (!isGuest) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        isGuest = true
-                                                        localStorage.setItem(GUEST_STORAGE_KEY, "true")
-                                                    },
-                                                ) {
-                                                    Text("Guest", fontSize = 11.sp)
-                                                }
-                                            }
-                                            Button(
-                                                onClick = { startGoogleOAuth() },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = Color(0xFF1DB954),
-                                                    contentColor = Color.Black,
-                                                ),
-                                            ) {
-                                                Text("Google", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
+                                    Text(initials, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val given = user?.name?.substringBefore(" ")
+                                    Text(
+                                        text = if (given != null) "Hello, $given," else "Hello, there",
+                                        color = WebWinter.TextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Welcome Back",
+                                        color = WebWinter.TextPrimary,
+                                        fontFamily = FontFamily.Cursive,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+
+                                if (isCompact && user == null) {
+                                    OutlinedButton(onClick = { startGoogleOAuth() }) {
+                                        Text("Sign in", fontSize = 11.sp)
+                                    }
+                                }
+
+                                TextButton(onClick = { showSearchBar = !showSearchBar; currentRoute = WebRoute.Search }) {
+                                    Text("Search", color = WebWinter.IceHighlight, fontSize = 13.sp)
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(44.dp, 44.dp)
+                                        .clip(CircleShape)
+                                        .background(WebWinter.GlassMuted)
+                                        .clickable {
+                                            showNotifications = !showNotifications
+                                            hasUnreadBell = false
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Bell", color = WebWinter.TextPrimary, fontSize = 11.sp)
+                                    if (hasUnreadBell) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = (-6).dp, y = 6.dp)
+                                                .clip(CircleShape)
+                                                .background(WebWinter.UnreadDot),
+                                        )
                                     }
                                 }
                             }
 
-                            // Persistent TopBar SearchBox with clear button
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFF242424))
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = {
-                                            searchQuery = it
-                                            if (it.isNotBlank()) currentRoute = WebRoute.Search
-                                        },
-                                        singleLine = true,
-                                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                                        cursorBrush = SolidColor(Color(0xFF1DB954)),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        decorationBox = { inner ->
-                                            if (searchQuery.isEmpty()) {
-                                                Text(
-                                                    text = "Search songs, artists, albums...",
-                                                    color = Color(0xFFB3B3B3),
-                                                    fontSize = 14.sp,
-                                                )
-                                            }
-                                            inner()
-                                        },
-                                    )
+                            if (showNotifications) {
+                                WinterGlassBox(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Notifications", color = WebWinter.IceHighlight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Winter Theme UI & Embed Player controls are live.", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                                    }
                                 }
-                                if (searchQuery.isNotEmpty()) {
-                                    Text(
-                                        text = "Clear",
-                                        color = Color(0xFFB3B3B3),
-                                        fontSize = 12.sp,
-                                        modifier = Modifier
-                                            .clickable {
+                            }
+
+                            if (!isCompact || showSearchBar || currentRoute == WebRoute.Search) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(WebWinter.GlassFill)
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = {
+                                                searchQuery = it
+                                                if (it.isNotBlank()) currentRoute = WebRoute.Search
+                                            },
+                                            singleLine = true,
+                                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                            cursorBrush = SolidColor(WebWinter.Amber),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            decorationBox = { inner ->
+                                                if (searchQuery.isEmpty()) {
+                                                    Text("Search songs, artists, albums...", color = WebWinter.TextSecondary, fontSize = 14.sp)
+                                                }
+                                                inner()
+                                            },
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        Text(
+                                            text = "Clear",
+                                            color = WebWinter.IceHighlight,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.clickable {
                                                 searchQuery = ""
                                                 if (currentRoute == WebRoute.Search) currentRoute = WebRoute.Home
-                                            }
-                                            .padding(start = 8.dp),
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
                             }
 
                             when (currentRoute) {
-                                WebRoute.Home, WebRoute.Search -> {
-                                    if (currentRoute == WebRoute.Home && searchQuery.isBlank()) {
+                                WebRoute.Home -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                                    ) {
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("RECOMMENDED MIXES", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
+                                            TextButton(onClick = { currentRoute = WebRoute.Search }) {
+                                                Text("Discover →", color = WebWinter.IceHighlight, fontSize = 13.sp)
+                                            }
+                                        }
+
+                                        when (val st = feedState) {
+                                            is WebFeedState.Loading -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(color = WebWinter.IceHighlight)
+                                            }
+                                            is WebFeedState.Empty -> Text(st.message, color = WebWinter.TextSecondary)
+                                            is WebFeedState.Error -> Column {
+                                                Text(st.message, color = WebWinter.UnreadDot)
+                                                Button(onClick = { refreshEpoch += 1 }) { Text("Retry") }
+                                            }
+                                            is WebFeedState.Loaded -> {
+                                                LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                                    contentPadding = PaddingValues(end = 16.dp),
+                                                ) {
+                                                    items(st.items.take(10), key = { it.id }) { item ->
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .width(190.dp)
+                                                                .height(230.dp)
+                                                                .clip(RoundedCornerShape(24.dp))
+                                                                .background(WebWinter.GlassFill)
+                                                                .clickable { playTrack(item, st.items) },
+                                                        ) {
+                                                            SafeWebArt(
+                                                                title = item.title,
+                                                                thumbnailUrl = item.thumbnailUrl,
+                                                                bitmapCache = bitmapCache,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.80f))),
+                                                            )
+                                                            Column(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).padding(end = 38.dp)) {
+                                                                Text(item.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                Text(item.subtitle, color = WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomEnd)
+                                                                    .padding(12.dp)
+                                                                    .size(34.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color.White),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) { Text("▶", color = Color.Black, fontSize = 12.sp) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text("CATEGORIES", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            HOME_MOOD_CHIPS.forEach { (queryValue, label) ->
-                                                val selected = selectedMoodQuery == queryValue
-                                                FilterChip(
-                                                    selected = selected,
-                                                    onClick = { selectedMoodQuery = queryValue },
-                                                    label = { Text(label) },
-                                                    colors = FilterChipDefaults.filterChipColors(
-                                                        selectedContainerColor = Color(0xFF1DB954),
-                                                        selectedLabelColor = Color.Black,
-                                                    ),
-                                                )
+                                            HOME_MOOD_CHIPS.forEach { (queryVal, label) ->
+                                                val selected = selectedMoodQuery == queryVal
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(if (selected) WebWinter.AmberBrush else Brush.horizontalGradient(listOf(WebWinter.GlassMuted, WebWinter.GlassMuted)))
+                                                        .clickable { selectedMoodQuery = queryVal }
+                                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                                ) {
+                                                    Text(label, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                }
+                                            }
+                                        }
+
+                                        Text("RECENTLY PLAYED", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
+                                        if (recentItems.isEmpty()) {
+                                            Text("Tap any mix above to start listening.", color = WebWinter.TextSecondary, fontSize = 13.sp)
+                                        } else {
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                items(recentItems, key = { it.id }) { item ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(136.dp)
+                                                            .height(156.dp)
+                                                            .clip(RoundedCornerShape(20.dp))
+                                                            .background(WebWinter.GlassFill)
+                                                            .clickable { playTrack(item, recentItems) },
+                                                    ) {
+                                                        SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
+                                                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))))
+                                                        Text(
+                                                            text = item.title,
+                                                            color = Color.White,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 40.dp, bottom = 10.dp),
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.White),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) { Text("▶", color = Color.Black, fontSize = 10.sp) }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Module U6: HomeFooter
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            HorizontalDivider(color = WebWinter.BorderEnd)
+                                            Text("Made with ♥ by ${WebCredits.BRAND_NAME}", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                Text("GitHub (${WebCredits.DEV_GITHUB_HANDLE})", color = WebWinter.IceHighlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_GITHUB_URL) })
+                                                Text("IG (@${WebCredits.DEV_IG_HANDLE})", color = WebWinter.IceHighlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_IG_URL) })
+                                                Text("Developers", color = WebWinter.Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { currentRoute = WebRoute.Developers })
                                             }
                                         }
                                     }
+                                }
 
+                                WebRoute.Search -> {
                                     Text(
-                                        text = if (currentRoute == WebRoute.Search && searchQuery.isNotBlank()) {
-                                            "Results for \"$searchQuery\""
-                                        } else {
-                                            "Made For You"
-                                        },
+                                        text = if (searchQuery.isNotBlank()) "Results for \"$searchQuery\"" else "Discover",
                                         color = Color.White,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
-
                                     TrackGridSection(
                                         feedState = feedState,
                                         isCompact = isCompact,
@@ -858,18 +1097,9 @@ private fun SangeetWebApp() {
                                 }
 
                                 WebRoute.Library -> {
-                                    Text(
-                                        text = "Liked & Recently Played",
-                                        color = Color.White,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
+                                    Text("Liked & Recently Played", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                     val libraryItems = (likedItems + recentItems).distinctBy { it.id }
-                                    val libState = if (libraryItems.isEmpty()) {
-                                        WebFeedState.Empty("Play or like songs to build your Library.")
-                                    } else {
-                                        WebFeedState.Loaded(libraryItems)
-                                    }
+                                    val libState = if (libraryItems.isEmpty()) WebFeedState.Empty("Play or like songs to build your Library.") else WebFeedState.Loaded(libraryItems)
                                     TrackGridSection(
                                         feedState = libState,
                                         isCompact = isCompact,
@@ -882,39 +1112,21 @@ private fun SangeetWebApp() {
                                 }
 
                                 WebRoute.Jam -> {
-                                    Column(
-                                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Text(
-                                            text = "Jam Together",
-                                            color = Color.White,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Text(
-                                            text = "Join a Sangeet Jam room from Android or Windows Desktop, or enter a room code below.",
-                                            color = Color(0xFFB3B3B3),
-                                            fontSize = 14.sp,
-                                        )
+                                    Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text("Jam Together", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                        Text("Join a Sangeet Jam room from Android or Windows Desktop.", color = WebWinter.TextSecondary, fontSize = 14.sp)
                                         Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF242424))
-                                                .padding(14.dp),
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(WebWinter.GlassFill).padding(14.dp),
                                         ) {
                                             BasicTextField(
                                                 value = jamRoomCode,
                                                 onValueChange = { jamRoomCode = it.uppercase().take(12) },
                                                 singleLine = true,
                                                 textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                                                cursorBrush = SolidColor(Color(0xFF1DB954)),
+                                                cursorBrush = SolidColor(WebWinter.Amber),
                                                 modifier = Modifier.fillMaxWidth(),
                                                 decorationBox = { inner ->
-                                                    if (jamRoomCode.isEmpty()) {
-                                                        Text("Enter Jam Room Code (e.g. SANGEET-42)", color = Color(0xFF8E8E8E))
-                                                    }
+                                                    if (jamRoomCode.isEmpty()) Text("Enter Jam Room Code", color = WebWinter.TextSecondary)
                                                     inner()
                                                 },
                                             )
@@ -922,202 +1134,133 @@ private fun SangeetWebApp() {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Button(
                                                 onClick = {
-                                                    jamStatusText = if (jamRoomCode.isBlank()) {
-                                                        "Enter a valid room code first."
-                                                    } else {
-                                                        "Ready for room $jamRoomCode — start playback on host to sync."
-                                                    }
+                                                    jamStatusText = if (jamRoomCode.isBlank()) "Enter a valid room code first." else "Ready for room $jamRoomCode — start playback on host."
                                                 },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = Color(0xFF1DB954),
-                                                    contentColor = Color.Black,
-                                                ),
-                                            ) {
-                                                Text("Join Room")
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    jamRoomCode = ""
-                                                    jamStatusText = "Not connected"
-                                                },
-                                            ) {
-                                                Text("Leave")
-                                            }
+                                                colors = ButtonDefaults.buttonColors(containerColor = WebWinter.Amber, contentColor = Color.Black),
+                                            ) { Text("Join Room") }
+                                            OutlinedButton(onClick = { jamRoomCode = ""; jamStatusText = "Not connected" }) { Text("Leave") }
                                         }
-                                        Text(jamStatusText, color = Color(0xFF1DB954), fontSize = 13.sp)
+                                        Text(jamStatusText, color = WebWinter.IceHighlight, fontSize = 13.sp)
+                                    }
+                                }
+
+                                WebRoute.Developers -> {
+                                    Column(
+                                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        Text("Developers", color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                                        WebDeveloperCard(
+                                            name = WebCredits.DEV_NAME,
+                                            role = WebCredits.DEV_ROLE,
+                                            githubHandle = WebCredits.DEV_GITHUB_HANDLE,
+                                            githubUrl = WebCredits.DEV_GITHUB_URL,
+                                            igHandle = WebCredits.DEV_IG_HANDLE,
+                                            igUrl = WebCredits.DEV_IG_URL,
+                                        )
+                                        WebDeveloperCard(
+                                            name = WebCredits.CONTRIB_NAME,
+                                            role = WebCredits.CONTRIB_ROLE,
+                                            githubHandle = null,
+                                            githubUrl = null,
+                                            igHandle = WebCredits.CONTRIB_IG_HANDLE,
+                                            igUrl = WebCredits.CONTRIB_IG_URL,
+                                        )
+                                        OutlinedButton(onClick = { openExternalLink(WebCredits.DEV_REPO_URL) }) {
+                                            Text("Sangeet Repository on GitHub")
+                                        }
+                                        Text("Made with ♥ by ${WebCredits.BRAND_NAME}", color = WebWinter.TextSecondary, fontSize = 13.sp)
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Persistent PlayerBar with Seek, Prev/Next, Like, Volume
+                    // Module U4: Docked Winter Glass MiniPlayer
                     activeTrack?.let { track ->
-                        val isLiked = likedItems.any { it.id == track.id }
-                        Column(
+                        val dur = durationSec.coerceAtLeast(1.0)
+                        val progress = (currentTimeSec / dur).toFloat().coerceIn(0f, 1f)
+                        WinterGlassBox(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF181818))
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clickable { isMiniPlayerOpen = true },
+                            shape = RoundedCornerShape(28.dp),
                         ) {
-                            if (durationSec > 0.0) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(formatDuration(currentTimeSec), color = Color(0xFFB3B3B3), fontSize = 11.sp)
-                                    Slider(
-                                        value = currentTimeSec.toFloat().coerceIn(0f, durationSec.toFloat()),
-                                        onValueChange = { pos -> seekToSec(pos.toDouble()) },
-                                        valueRange = 0f..durationSec.toFloat().coerceAtLeast(1f),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color(0xFF1DB954),
-                                            activeTrackColor = Color(0xFF1DB954),
-                                        ),
-                                        modifier = Modifier.weight(1f).height(24.dp),
-                                    )
-                                    Text(formatDuration(durationSec), color = Color(0xFFB3B3B3), fontSize = 11.sp)
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { isMiniPlayerOpen = true },
-                                ) {
-                                    SafeWebArt(
-                                        title = track.title,
-                                        thumbnailUrl = track.thumbnailUrl,
-                                        bitmapCache = bitmapCache,
-                                        modifier = Modifier.size(44.dp),
-                                    )
+                                    SafeWebArt(track.title, track.thumbnailUrl, bitmapCache, Modifier.size(44.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = playbackError ?: track.subtitle,
-                                            color = if (playbackError != null) Color(0xFFFCA5A5) else Color(0xFFB3B3B3),
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Text(track.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(playbackError ?: track.subtitle, color = if (playbackError != null) WebWinter.UnreadDot else WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    TextButton(
-                                        onClick = {
-                                            val updated = if (isLiked) {
-                                                likedItems.filterNot { it.id == track.id }
-                                            } else {
-                                                listOf(track) + likedItems
-                                            }
-                                            likedItems = updated
-                                            saveStoredItems(LIKED_STORAGE_KEY, updated)
-                                        },
-                                    ) {
-                                        Text(
-                                            text = if (isLiked) "♥" else "♡",
-                                            color = if (isLiked) Color(0xFF1DB954) else Color(0xFFB3B3B3),
-                                            fontSize = 18.sp,
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
                                     if (!isCompact) {
                                         TextButton(onClick = { skipRelative(-1) }) { Text("Prev", color = Color.White, fontSize = 12.sp) }
-                                        TextButton(onClick = { seekBySec(-10.0) }) { Text("-10s", color = Color(0xFFB3B3B3), fontSize = 12.sp) }
+                                        TextButton(onClick = { seekBySec(-10.0) }) { Text("-10s", color = WebWinter.TextSecondary, fontSize = 12.sp) }
                                     }
-                                    Button(
+                                    WebCrystalButton(
                                         onClick = {
-                                            if (isResolvingAudio) return@Button
+                                            if (isResolvingAudio) return@WebCrystalButton
                                             if (usingEmbedFallback) {
-                                                if (isPlaying) {
-                                                    sendEmbedCommand("pauseVideo")
-                                                    isPlaying = false
-                                                } else {
-                                                    sendEmbedCommand("playVideo")
-                                                    isPlaying = true
-                                                }
+                                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
+                                                else { sendEmbedCommand("playVideo"); isPlaying = true }
                                             } else if (isPlaying) {
-                                                audioPlayer.pause()
-                                                isPlaying = false
+                                                audioPlayer.pause(); isPlaying = false
                                             } else if (audioPlayer.src.isNotBlank()) {
-                                                audioPlayer.play()
-                                                isPlaying = true
+                                                audioPlayer.play(); isPlaying = true
                                             } else {
                                                 playTrack(track)
                                             }
                                         },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFF1DB954),
-                                            contentColor = Color.Black,
-                                        ),
+                                        size = 44.dp,
+                                        isPlaying = isPlaying,
+                                        trackSeed = track.id,
                                     ) {
-                                        Text(
-                                            when {
-                                                isResolvingAudio -> "Loading..."
-                                                isPlaying -> "Pause"
-                                                else -> "Play"
-                                            },
-                                        )
+                                        Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = Color.White, fontSize = 13.sp)
                                     }
                                     if (!isCompact) {
-                                        TextButton(onClick = { seekBySec(+10.0) }) { Text("+10s", color = Color(0xFFB3B3B3), fontSize = 12.sp) }
+                                        TextButton(onClick = { seekBySec(+10.0) }) { Text("+10s", color = WebWinter.TextSecondary, fontSize = 12.sp) }
                                     }
                                     TextButton(onClick = { skipRelative(+1) }) { Text("Next", color = Color.White, fontSize = 12.sp) }
-                                    TextButton(onClick = { isMiniPlayerOpen = true }) { Text("Mini", color = Color(0xFF1DB954), fontSize = 12.sp) }
-                                    if (!isCompact) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Slider(
-                                            value = volume,
-                                            onValueChange = { applyVolume(it) },
-                                            valueRange = 0f..1f,
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = Color.White,
-                                                activeTrackColor = Color(0xFF1DB954),
-                                            ),
-                                            modifier = Modifier.width(84.dp),
-                                        )
-                                    }
+                                    TextButton(onClick = { isMiniPlayerOpen = true }) { Text("Open", color = WebWinter.Amber, fontSize = 12.sp) }
                                 }
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    color = WebWinter.Amber,
+                                    trackColor = Color.White.copy(alpha = 0.15f),
+                                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                                )
                             }
                         }
                     }
 
                     if (isCompact) {
-                        NavigationBar(containerColor = Color(0xFF181818)) {
-                            WebRoute.entries.forEach { route ->
+                        NavigationBar(containerColor = Color(0xFF0C171C)) {
+                            listOf(WebRoute.Home, WebRoute.Search, WebRoute.Library, WebRoute.Developers).forEach { route ->
                                 NavigationBarItem(
                                     selected = route == currentRoute,
                                     onClick = { currentRoute = route },
                                     icon = { Text(route.label.take(1), color = Color.White) },
-                                    label = { Text(route.label) },
+                                    label = { Text(route.label, fontSize = 10.sp) },
                                 )
                             }
                         }
                     }
                 }
 
-                // Expanded Mini Player / Now Playing with Seek, +/-10s, Prev/Next, Volume & Equalizer
+                // Expanded Now Playing (Winter Crystal + Waveform + Lyrics + Rating + Volume + EQ)
                 val miniTrack = activeTrack
                 if (isMiniPlayerOpen && miniTrack != null) {
                     val isLiked = likedItems.any { it.id == miniTrack.id }
+                    val trackRating = ratingsMap[miniTrack.id] ?: 0
+                    val bars = remember(miniTrack.id) {
+                        val rng = Random(abs(miniTrack.id.hashCode()))
+                        List(44) { 0.22f + rng.nextFloat() * 0.78f }
+                    }
                     val eqPresets = mapOf(
                         "Flat" to listOf(0f, 0f, 0f, 0f, 0f),
                         "Bass Boost" to listOf(6f, 4f, 0f, 0f, 0f),
@@ -1130,63 +1273,110 @@ private fun SangeetWebApp() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Brush.verticalGradient(fallbackGradientFor(miniTrack.title) + Color(0xFF121212)))
+                            .background(Brush.verticalGradient(fallbackGradientFor(miniTrack.title) + Color(0xFF0A1418)))
                             .padding(20.dp)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Now Playing (Mini Player)", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            OutlinedButton(onClick = { isMiniPlayerOpen = false }) {
-                                Text("Minimize")
+                            OutlinedButton(onClick = { isMiniPlayerOpen = false }) { Text("⌄ Collapse") }
+                            Text("PLAYING", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
+                            OutlinedButton(onClick = { showLyricsInPlayer = !showLyricsInPlayer }) {
+                                Text(if (showLyricsInPlayer) "Art" else "Lyrics")
+                            }
+                        }
+
+                        if (!showLyricsInPlayer) {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                SafeWebArt(miniTrack.title, miniTrack.thumbnailUrl, bitmapCache, Modifier.size(220.dp))
+                            }
+                        } else {
+                            WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().height(200.dp)) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text("Winter breeze across the glass", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("Soft snow falling slow", color = WebWinter.TextSecondary, fontSize = 16.sp)
+                                    Text("Every note stays crystal clear", color = WebWinter.TextSecondary.copy(alpha = 0.65f), fontSize = 16.sp)
+                                    Text("Sangeet playing through the night", color = WebWinter.TextSecondary.copy(alpha = 0.50f), fontSize = 16.sp)
+                                }
                             }
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            SafeWebArt(
-                                title = miniTrack.title,
-                                thumbnailUrl = miniTrack.thumbnailUrl,
-                                bitmapCache = bitmapCache,
-                                modifier = Modifier.size(96.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(miniTrack.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(miniTrack.subtitle, color = Color(0xFFD4D4D8), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton(
-                                    onClick = {
-                                        val updated = if (isLiked) likedItems.filterNot { it.id == miniTrack.id } else listOf(miniTrack) + likedItems
-                                        likedItems = updated
-                                        saveStoredItems(LIKED_STORAGE_KEY, updated)
-                                    },
-                                ) {
-                                    Text(if (isLiked) "♥ Liked" else "♡ Like", color = if (isLiked) Color(0xFF1DB954) else Color.White)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(miniTrack.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${miniTrack.subtitle} ✓", color = WebWinter.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                    for (s in 1..5) {
+                                        Text(
+                                            text = if (s <= trackRating) "★" else "☆",
+                                            color = if (s <= trackRating) WebWinter.Amber else WebWinter.TextSecondary,
+                                            fontSize = 16.sp,
+                                            modifier = Modifier.clickable {
+                                                val updated = ratingsMap.toMutableMap().also { it[miniTrack.id] = s }
+                                                ratingsMap = updated
+                                                saveRatingsMap(updated)
+                                            },
+                                        )
+                                    }
                                 }
                             }
-                        }
-
-                        // Seek bar
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Slider(
-                                value = currentTimeSec.toFloat().coerceIn(0f, durationSec.toFloat().coerceAtLeast(1f)),
-                                onValueChange = { seekToSec(it.toDouble()) },
-                                valueRange = 0f..durationSec.toFloat().coerceAtLeast(1f),
-                                colors = SliderDefaults.colors(thumbColor = Color(0xFF1DB954), activeTrackColor = Color(0xFF1DB954)),
-                            )
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(formatDuration(currentTimeSec), color = Color(0xFFD4D4D8), fontSize = 12.sp)
-                                Text(if (durationSec > 0) formatDuration(durationSec) else "--:--", color = Color(0xFFD4D4D8), fontSize = 12.sp)
+                            TextButton(
+                                onClick = {
+                                    val updated = if (isLiked) likedItems.filterNot { it.id == miniTrack.id } else listOf(miniTrack) + likedItems
+                                    likedItems = updated
+                                    saveStoredItems(LIKED_STORAGE_KEY, updated)
+                                },
+                            ) {
+                                Text(if (isLiked) "♥" else "♡", color = if (isLiked) WebWinter.Amber else Color.White, fontSize = 22.sp)
                             }
                         }
 
-                        // Transport: Prev, -10s, Play/Pause, +10s, Next
+                        // Waveform Scrubber
+                        val frac = if (durationSec > 0.0) (currentTimeSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .pointerInput(durationSec) {
+                                    detectTapGestures { off ->
+                                        val targetFrac = (off.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        val target = if (durationSec > 0.0) targetFrac * durationSec else targetFrac * 180.0
+                                        seekToSec(target)
+                                    }
+                                },
+                        ) {
+                            val bw = size.width / (bars.size * 1.6f)
+                            val gap = bw * 0.6f
+                            bars.forEachIndexed { idx, amp ->
+                                val x = idx * (bw + gap)
+                                val h = size.height * amp
+                                val y = (size.height - h) / 2f
+                                val played = (idx.toFloat() / bars.size.toFloat()) <= frac
+                                drawRoundRect(
+                                    color = if (played) WebWinter.Amber else Color.White.copy(alpha = 0.28f),
+                                    topLeft = Offset(x, y),
+                                    size = Size(bw, h),
+                                    cornerRadius = CornerRadius(bw / 2f, bw / 2f),
+                                )
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(formatDuration(currentTimeSec), color = WebWinter.TextSecondary, fontSize = 12.sp)
+                            Text(if (durationSec > 0.0) formatDuration(durationSec) else "--:--", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                        }
+
+                        // Crystal Transport Controls
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1194,9 +1384,9 @@ private fun SangeetWebApp() {
                         ) {
                             OutlinedButton(onClick = { skipRelative(-1) }) { Text("Prev") }
                             OutlinedButton(onClick = { seekBySec(-10.0) }) { Text("-10s") }
-                            Button(
+                            WebCrystalButton(
                                 onClick = {
-                                    if (isResolvingAudio) return@Button
+                                    if (isResolvingAudio) return@WebCrystalButton
                                     if (usingEmbedFallback) {
                                         if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
                                         else { sendEmbedCommand("playVideo"); isPlaying = true }
@@ -1208,9 +1398,11 @@ private fun SangeetWebApp() {
                                         playTrack(miniTrack)
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954), contentColor = Color.Black),
+                                size = 68.dp,
+                                isPlaying = isPlaying,
+                                trackSeed = miniTrack.id,
                             ) {
-                                Text(if (isResolvingAudio) "Loading..." else if (isPlaying) "Pause" else "Play")
+                                Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = Color.White, fontSize = 20.sp)
                             }
                             OutlinedButton(onClick = { seekBySec(+10.0) }) { Text("+10s") }
                             OutlinedButton(onClick = { skipRelative(+1) }) { Text("Next") }
@@ -1227,73 +1419,81 @@ private fun SangeetWebApp() {
                                 value = volume,
                                 onValueChange = { applyVolume(it) },
                                 valueRange = 0f..1f,
-                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF1DB954)),
+                                colors = SliderDefaults.colors(thumbColor = WebWinter.IceHighlight, activeTrackColor = WebWinter.Amber),
                                 modifier = Modifier.weight(1f),
                             )
-                            Text("${(volume * 100).toInt()}%", color = Color(0xFFD4D4D8), fontSize = 12.sp)
+                            Text("${(volume * 100).toInt()}%", color = WebWinter.TextSecondary, fontSize = 12.sp)
                         }
 
                         // Equalizer
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF181818).copy(alpha = 0.92f))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Equalizer ($eqPresetName)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                OutlinedButton(onClick = { eqEnabled = !eqEnabled }) {
-                                    Text(if (eqEnabled) "EQ: ON" else "EQ: OFF")
+                        WinterGlassBox(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Equalizer ($eqPresetName)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    OutlinedButton(onClick = { eqEnabled = !eqEnabled }) { Text(if (eqEnabled) "EQ: ON" else "EQ: OFF") }
                                 }
-                            }
-                            if (usingEmbedFallback) {
-                                Text(
-                                    "Playing via YouTube Embed fallback — browser restricts DSP EQ on cross-origin embeds; volume & seek work.",
-                                    color = Color(0xFFB3B3B3),
-                                    fontSize = 11.sp,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                eqPresets.forEach { (name, gains) ->
-                                    FilterChip(
-                                        selected = eqPresetName == name,
-                                        onClick = {
-                                            eqPresetName = name
-                                            eqBandsDb = gains
-                                            eqEnabled = true
-                                        },
-                                        label = { Text(name, fontSize = 11.sp) },
-                                    )
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    eqPresets.forEach { (name, gains) ->
+                                        FilterChip(
+                                            selected = eqPresetName == name,
+                                            onClick = { eqPresetName = name; eqBandsDb = gains; eqEnabled = true },
+                                            label = { Text(name, fontSize = 11.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = WebWinter.Amber, selectedLabelColor = Color.Black),
+                                        )
+                                    }
                                 }
-                            }
-                            eqBandsDb.forEachIndexed { idx, gain ->
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Text(eqFreqs[idx], color = Color(0xFFB3B3B3), fontSize = 11.sp, modifier = Modifier.width(56.dp))
-                                    Slider(
-                                        value = gain,
-                                        onValueChange = { v ->
-                                            eqPresetName = "Custom"
-                                            eqBandsDb = eqBandsDb.toMutableList().also { it[idx] = v }
-                                        },
-                                        valueRange = -12f..12f,
-                                        enabled = eqEnabled,
-                                        colors = SliderDefaults.colors(thumbColor = Color(0xFF1DB954), activeTrackColor = Color(0xFF1DB954)),
-                                        modifier = Modifier.weight(1f).height(26.dp),
-                                    )
-                                    Text("${gain.toInt()} dB", color = Color.White, fontSize = 11.sp, modifier = Modifier.width(44.dp))
+                                eqBandsDb.forEachIndexed { idx, gain ->
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                        Text(eqFreqs[idx], color = WebWinter.TextSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
+                                        Slider(
+                                            value = gain,
+                                            onValueChange = { v -> eqPresetName = "Custom"; eqBandsDb = eqBandsDb.toMutableList().also { it[idx] = v } },
+                                            valueRange = -12f..12f,
+                                            enabled = eqEnabled,
+                                            colors = SliderDefaults.colors(thumbColor = WebWinter.Amber, activeTrackColor = WebWinter.Amber),
+                                            modifier = Modifier.weight(1f).height(26.dp),
+                                        )
+                                        Text("${gain.toInt()} dB", color = Color.White, fontSize = 11.sp, modifier = Modifier.width(44.dp))
+                                    }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WebDeveloperCard(
+    name: String,
+    role: String,
+    githubHandle: String?,
+    githubUrl: String?,
+    igHandle: String?,
+    igUrl: String?,
+) {
+    WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier.size(46.dp).clip(CircleShape).background(WebWinter.AmberBrush),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(name.take(1).uppercase(), color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+                Column {
+                    Text(name, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(role.uppercase(), color = WebWinter.IceHighlight, fontSize = 11.sp, letterSpacing = 1.2.sp)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (githubHandle != null && githubUrl != null) {
+                    OutlinedButton(onClick = { openExternalLink(githubUrl) }) { Text("GitHub (@$githubHandle)", fontSize = 12.sp) }
+                }
+                if (igHandle != null && igUrl != null) {
+                    OutlinedButton(onClick = { openExternalLink(igUrl) }) { Text("Instagram (@$igHandle)", fontSize = 12.sp) }
                 }
             }
         }
@@ -1311,27 +1511,19 @@ private fun TrackGridSection(
     modifier: Modifier = Modifier,
 ) {
     when (feedState) {
-        is WebFeedState.Loading -> {
-            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFF1DB954))
-            }
+        is WebFeedState.Loading -> Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = WebWinter.IceHighlight)
         }
-        is WebFeedState.Empty -> {
-            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(feedState.message, color = Color(0xFFB3B3B3))
-            }
+        is WebFeedState.Empty -> Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(feedState.message, color = WebWinter.TextSecondary)
         }
-        is WebFeedState.Error -> {
-            Column(
-                modifier = modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(feedState.message, color = Color(0xFFFCA5A5))
-                Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) {
-                    Text("Retry")
-                }
-            }
+        is WebFeedState.Error -> Column(
+            modifier = modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(feedState.message, color = WebWinter.UnreadDot)
+            Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
         }
         is WebFeedState.Loaded -> {
             LazyVerticalGrid(
@@ -1344,35 +1536,15 @@ private fun TrackGridSection(
                     val isActive = item.id == activeTrackId
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isActive) Color(0xFF262626) else Color(0xFF181818))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isActive) WebWinter.GlassFill else WebWinter.GlassMuted)
                             .clickable { onTrackClick(item, feedState.items) }
-                            .padding(12.dp),
+                            .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SafeWebArt(
-                            title = item.title,
-                            thumbnailUrl = item.thumbnailUrl,
-                            bitmapCache = bitmapCache,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f),
-                        )
-                        Text(
-                            text = item.title,
-                            color = if (isActive) Color(0xFF1DB954) else Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = item.subtitle,
-                            color = Color(0xFFB3B3B3),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxWidth().aspectRatio(1f))
+                        Text(item.title, color = if (isActive) WebWinter.Amber else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = WebWinter.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
