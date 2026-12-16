@@ -1,11 +1,11 @@
 # Sangeet
 
-**Sangeet** is an ad-free YouTube Music client for **Android (APK)** and **Windows (EXE)** with real-time **Jam** listening, personalized recommendations, synchronized lyrics, and in-app GitHub Release updates.
+**Sangeet** is for **Android (APK)** and **Windows (EXE)** with real-time **Jam** listening, personalized recommendations, synchronized lyrics, and in-app GitHub Release updates.
 
 ## Features
 
 - **Cross-Platform**: Android (`com.anmol.sangeet`) and Windows Desktop (`:desktop` Compose Multiplatform).
-- **Ad-Free Streaming**: Powered by YouTube Music InnerTube & NewPipe Extractor.
+
 - **Sangeet Jam (Listen Together)**:
   - Host or join online or LAN Jam sessions.
   - Syncs play, pause, seek, skip, and queue changes across Android and Windows.
