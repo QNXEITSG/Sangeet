@@ -1,6 +1,7 @@
 const LRCLIB_GET_URL = "https://lrclib.net/api/get";
 const LRCLIB_SEARCH_URL = "https://lrclib.net/api/search";
 const LYRICS_OVH_URL = "https://api.lyrics.ovh/v1";
+const LYRICS_OVH_SUGGEST_URL = "https://api.lyrics.ovh/suggest";
 
 const lyricsMemoryCache = new Map();
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -10,16 +11,18 @@ function cleanTrackTitle(raw) {
   return String(raw || "")
     .replace(/\(From\s+["']?[^)"']+["']?\)/gi, "")
     .replace(/\[[^\]]*\]/g, "")
-    .replace(/\(Official[^)]*\)/gi, "")
-    .replace(/\(Lyrics[^)]*\)/gi, "")
-    .replace(/\(Audio[^)]*\)/gi, "")
+    .replace(/\((?:Official|Lyrics|Audio|Video|Full\s*Song|Slowed|Reverb|Remix|HD|4K)[^)]*\)/gi, "")
+    .replace(/\s*\|\s*.*$/g, "")
+    .replace(/\s+(?:feat\.|ft\.)\s+.*$/gi, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 function cleanArtistName(raw) {
-  const firstPart = String(raw || "").split("•")[0].split(",")[0].split("&")[0];
-  return firstPart.replace(/YouTube Music/gi, "").trim();
+  const firstPart = String(raw || "").split("•")[0].split(",")[0].split("&")[0].split("feat.")[0];
+  const cleaned = firstPart.replace(/YouTube Music/gi, "").trim();
+  if (/^\d+(\.\d+)?[KMB]?\s*views?$/i.test(cleaned) || /^\d+:\d+$/.test(cleaned)) return "";
+  return cleaned;
 }
 
 function normalizeToken(str) {
@@ -48,7 +51,7 @@ function isReasonableMatch(candidate, targetTitle, targetArtist) {
   return candArtist.includes(wantArtist) || wantArtist.includes(candArtist);
 }
 
-async function fetchLyricsOvh(artist, title) {
+async function fetchLyricsOvhDirect(artist, title) {
   if (!artist || !title) return null;
   try {
     const url = `${LYRICS_OVH_URL}/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`;
@@ -60,6 +63,35 @@ async function fetchLyricsOvh(artist, title) {
   } catch {
     return null;
   }
+}
+
+async function fetchLyricsOvh(artist, title) {
+  const direct = await fetchLyricsOvhDirect(artist, title);
+  if (direct) return direct;
+
+  // Fallback: query Lyrics.ovh suggest when artist is missing or slightly mismatched
+  try {
+    const q = artist ? `${title} ${artist}` : title;
+    const resp = await fetch(`${LYRICS_OVH_SUGGEST_URL}/${encodeURIComponent(q)}`, {
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    const candidates = Array.isArray(json?.data) ? json.data : [];
+    const match = candidates.find((c) => {
+      const candTitle = normalizeToken(c?.title);
+      const wantTitle = normalizeToken(title);
+      return candTitle && wantTitle && (candTitle.includes(wantTitle) || wantTitle.includes(candTitle));
+    });
+    const sugArtist = match?.artist?.name;
+    const sugTitle = match?.title;
+    if (sugArtist && sugTitle) {
+      return await fetchLyricsOvhDirect(sugArtist, sugTitle);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 export default async function handler(req, res) {
