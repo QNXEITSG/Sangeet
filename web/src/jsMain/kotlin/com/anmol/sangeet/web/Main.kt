@@ -172,6 +172,54 @@ private data class StreamTarget(
     val embedUrl: String?,
 )
 
+private data class WebLyricLine(
+    val startSec: Double,
+    val text: String,
+)
+
+private data class WebLyricsState(
+    val lines: List<WebLyricLine> = emptyList(),
+    val isSynced: Boolean = false,
+    val source: String = "",
+    val isLoading: Boolean = false,
+)
+
+private fun parseLrcToWebLines(syncedLrc: String?, plainText: String?, source: String): WebLyricsState {
+    if (!syncedLrc.isNullOrBlank()) {
+        val regex = Regex("""^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?](.*)$""")
+        val parsed = syncedLrc.lines().mapNotNull { raw ->
+            val m = regex.matchEntire(raw.trim()) ?: return@mapNotNull null
+            val min = m.groupValues[1].toDoubleOrNull() ?: 0.0
+            val sec = m.groupValues[2].toDoubleOrNull() ?: 0.0
+            val fracStr = m.groupValues[3]
+            val frac = when (fracStr.length) {
+                0 -> 0.0
+                1 -> (fracStr.toDoubleOrNull() ?: 0.0) / 10.0
+                2 -> (fracStr.toDoubleOrNull() ?: 0.0) / 100.0
+                else -> (fracStr.take(3).toDoubleOrNull() ?: 0.0) / 1000.0
+            }
+            val text = m.groupValues[4].trim()
+            if (text.isEmpty()) null else WebLyricLine(min * 60.0 + sec + frac, text)
+        }
+        if (parsed.isNotEmpty()) return WebLyricsState(parsed, isSynced = true, source = source)
+    }
+    if (!plainText.isNullOrBlank()) {
+        val lines = plainText.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { WebLyricLine(0.0, it) }
+        if (lines.isNotEmpty()) return WebLyricsState(lines, isSynced = false, source = source)
+    }
+    return WebLyricsState(emptyList(), isSynced = false, source = "none")
+}
+
+private suspend fun fetchLyricsFromApi(title: String, artist: String): WebLyricsState = runCatching {
+    val resp = window.fetch("/api/lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}").await()
+    if (!resp.ok) return WebLyricsState()
+    val parsed = JSON.parse<dynamic>(resp.text().await())
+    val synced = parsed.syncedLyrics as? String
+    val plain = parsed.plainLyrics as? String
+    val source = (parsed.source as? String).orEmpty()
+    parseLrcToWebLines(synced, plain, source)
+}.getOrElse { WebLyricsState() }
+
 private data class WebUser(
     val name: String,
     val email: String,
@@ -525,6 +573,8 @@ private fun SangeetWebApp() {
         var volume by remember { mutableFloatStateOf(0.85f) }
         var isMiniPlayerOpen by remember { mutableStateOf(false) }
         var showLyricsInPlayer by remember { mutableStateOf(false) }
+        var showAudioDrawerInPlayer by remember { mutableStateOf(false) }
+        var lyricsState by remember { mutableStateOf(WebLyricsState()) }
 
         val eqFreqs = remember { listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz") }
         var eqEnabled by remember { mutableStateOf(false) }
@@ -633,47 +683,51 @@ private fun SangeetWebApp() {
             durationSec = 0.0
             currentEmbedUrl = null
             audioPlayer.pause()
-            audioPlayer.removeAttribute("src")
             clearEmbedFrame()
 
             val updatedRecent = (listOf(item) + recentItems.filterNot { it.id == item.id }).take(20)
             recentItems = updatedRecent
             saveStoredItems(RECENT_STORAGE_KEY, updatedRecent)
 
+            // Fetch real synced/plain lyrics for every song
+            lyricsState = WebLyricsState(isLoading = true)
             scope.launch {
-                fetchStreamTarget(item.id)
-                    .onSuccess { target ->
-                        currentEmbedUrl = target.embedUrl
-                        val direct = target.directUrl
-                        if (direct != null) {
-                            audioPlayer.src = direct
-                            audioPlayer.volume = volume.toDouble()
-                            audioPlayer.play().then(
-                                onFulfilled = { isResolvingAudio = false; isPlaying = true },
-                                onRejected = {
-                                    if (target.embedUrl != null) {
-                                        mountEmbedFrame(target.embedUrl)
-                                        isResolvingAudio = false
-                                        isPlaying = true
-                                    } else {
-                                        isResolvingAudio = false
-                                        isPlaying = false
-                                        playbackError = "Tap Play to start"
-                                    }
-                                },
-                            )
-                        } else if (target.embedUrl != null) {
-                            mountEmbedFrame(target.embedUrl)
-                            isResolvingAudio = false
-                            isPlaying = true
-                        }
-                    }
-                    .onFailure { err ->
-                        isResolvingAudio = false
-                        isPlaying = false
-                        playbackError = err.message ?: "Could not play track"
-                    }
+                lyricsState = fetchLyricsFromApi(item.title, item.subtitle)
             }
+
+            // Play synchronously via same-origin /api/audio proxy (preserves user-gesture unlock & avoids IP 403)
+            val proxyAudioUrl = "/api/audio?id=${encodeURIComponent(item.id)}"
+            audioPlayer.src = proxyAudioUrl
+            audioPlayer.volume = volume.toDouble()
+            audioPlayer.play().then(
+                onFulfilled = {
+                    isResolvingAudio = false
+                    isPlaying = true
+                },
+                onRejected = {
+                    // Fallback to /api/stream embedUrl if direct proxy playback was rejected
+                    scope.launch {
+                        fetchStreamTarget(item.id)
+                            .onSuccess { target ->
+                                currentEmbedUrl = target.embedUrl
+                                if (target.embedUrl != null) {
+                                    mountEmbedFrame(target.embedUrl)
+                                    isResolvingAudio = false
+                                    isPlaying = true
+                                } else {
+                                    isResolvingAudio = false
+                                    isPlaying = false
+                                    playbackError = "Tap Play to start"
+                                }
+                            }
+                            .onFailure {
+                                isResolvingAudio = false
+                                isPlaying = false
+                                playbackError = "Tap Play to start"
+                            }
+                    }
+                },
+            )
         }
 
         fun skipRelative(delta: Int) {
@@ -1221,57 +1275,47 @@ private fun SangeetWebApp() {
                         }
                     }
 
-                    // Module U4: Docked Winter Glass MiniPlayer (clean pill matching reference)
+                    // Module U4: Docked Winter Glass MiniPlayer (1:1 clean pill matching reference)
                     activeTrack?.let { track ->
-                        val dur = durationSec.coerceAtLeast(1.0)
-                        val progress = (currentTimeSec / dur).toFloat().coerceIn(0f, 1f)
                         WinterGlassBox(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
                                 .clickable { isMiniPlayerOpen = true },
                             shape = RoundedCornerShape(24.dp),
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    SafeWebArt(track.title, track.thumbnailUrl, bitmapCache, Modifier.size(46.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(track.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(playbackError ?: track.subtitle, color = if (playbackError != null) WebWinter.UnreadDot else WebWinter.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .clickable {
-                                                if (isResolvingAudio) return@clickable
-                                                if (usingEmbedFallback) {
-                                                    if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                                    else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                                } else if (isPlaying) {
-                                                    audioPlayer.pause(); isPlaying = false
-                                                } else if (audioPlayer.src.isNotBlank()) {
-                                                    audioPlayer.play(); isPlaying = true
-                                                } else {
-                                                    playTrack(track)
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = WebWinter.Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SafeWebArt(track.title, track.thumbnailUrl, bitmapCache, Modifier.size(48.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(playbackError ?: track.subtitle, color = if (playbackError != null) WebWinter.UnreadDot else WebWinter.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    color = WebWinter.Amber,
-                                    trackColor = Color.White.copy(alpha = 0.12f),
-                                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .clickable {
+                                            if (isResolvingAudio) return@clickable
+                                            if (usingEmbedFallback) {
+                                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
+                                                else { sendEmbedCommand("playVideo"); isPlaying = true }
+                                            } else if (isPlaying) {
+                                                audioPlayer.pause(); isPlaying = false
+                                            } else if (audioPlayer.src.isNotBlank()) {
+                                                audioPlayer.play(); isPlaying = true
+                                            } else {
+                                                playTrack(track)
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = WebWinter.Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -1330,18 +1374,45 @@ private fun SangeetWebApp() {
 
                         if (!showLyricsInPlayer) {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                SafeWebArt(miniTrack.title, miniTrack.thumbnailUrl, bitmapCache, Modifier.size(250.dp))
+                                SafeWebArt(miniTrack.title, miniTrack.thumbnailUrl, bitmapCache, Modifier.size(260.dp))
                             }
                         } else {
-                            WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().height(250.dp)) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text("Winter breeze across the glass", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                    Text("Soft snow falling slow", color = WebWinter.TextSecondary, fontSize = 16.sp)
-                                    Text("Every note stays crystal clear", color = WebWinter.TextSecondary.copy(alpha = 0.65f), fontSize = 16.sp)
-                                    Text("Sangeet playing through the night", color = WebWinter.TextSecondary.copy(alpha = 0.50f), fontSize = 16.sp)
+                            WinterGlassBox(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().height(260.dp)) {
+                                if (lyricsState.isLoading) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = WebWinter.IceHighlight)
+                                    }
+                                } else if (lyricsState.lines.isEmpty()) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text("Lyrics not available for this track", color = WebWinter.TextSecondary, fontSize = 14.sp)
+                                    }
+                                } else {
+                                    val activeLyricIdx = if (lyricsState.isSynced) {
+                                        lyricsState.lines.indexOfLast { it.startSec <= currentTimeSec }
+                                    } else -1
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        lyricsState.lines.forEachIndexed { idx, line ->
+                                            val isCur = idx == activeLyricIdx
+                                            Text(
+                                                text = line.text,
+                                                color = when {
+                                                    !lyricsState.isSynced -> Color.White.copy(alpha = 0.88f)
+                                                    isCur -> Color.White
+                                                    idx < activeLyricIdx -> WebWinter.TextSecondary.copy(alpha = 0.45f)
+                                                    else -> WebWinter.TextSecondary.copy(alpha = 0.72f)
+                                                },
+                                                fontSize = if (isCur) 18.sp else 15.sp,
+                                                fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = if (lyricsState.isSynced) Modifier.clickable { seekToSec(line.startSec) } else Modifier,
+                                            )
+                                        }
+                                        if (lyricsState.source.isNotBlank() && lyricsState.source != "none") {
+                                            Text("Lyrics: ${lyricsState.source}", color = WebWinter.TextSecondary.copy(alpha = 0.5f), fontSize = 11.sp)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1428,14 +1499,16 @@ private fun SangeetWebApp() {
                             Text(if (durationSec > 0.0) formatDuration(durationSec) else "--:--", color = WebWinter.TextSecondary, fontSize = 11.sp)
                         }
 
-                        // Crystal Transport Controls
+                        // Crystal Transport Controls (clean reference row)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OutlinedButton(onClick = { skipRelative(-1) }) { Text("Prev") }
-                            OutlinedButton(onClick = { seekBySec(-10.0) }) { Text("-10s") }
+                            TextButton(onClick = { showLyricsInPlayer = !showLyricsInPlayer }) {
+                                Text(if (showLyricsInPlayer) "Art" else "Lyrics", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { skipRelative(-1) }) { Text("⏮", color = Color.White, fontSize = 20.sp) }
                             WebCrystalButton(
                                 onClick = {
                                     if (isResolvingAudio) return@WebCrystalButton
@@ -1456,8 +1529,20 @@ private fun SangeetWebApp() {
                             ) {
                                 Text(if (isResolvingAudio) "…" else if (isPlaying) "❚❚" else "▶", color = Color.White, fontSize = 20.sp)
                             }
-                            OutlinedButton(onClick = { seekBySec(+10.0) }) { Text("+10s") }
-                            OutlinedButton(onClick = { skipRelative(+1) }) { Text("Next") }
+                            TextButton(onClick = { skipRelative(+1) }) { Text("⏭", color = Color.White, fontSize = 20.sp) }
+                            TextButton(onClick = { showAudioDrawerInPlayer = !showAudioDrawerInPlayer }) {
+                                Text("EQ", color = if (showAudioDrawerInPlayer) WebWinter.Amber else WebWinter.TextSecondary, fontSize = 12.sp)
+                            }
+                        }
+
+                        if (showAudioDrawerInPlayer) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                OutlinedButton(onClick = { seekBySec(-10.0) }) { Text("-10s") }
+                                OutlinedButton(onClick = { seekBySec(+10.0) }) { Text("+10s") }
+                            }
                         }
 
                         // Volume
