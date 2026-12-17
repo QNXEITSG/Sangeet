@@ -109,6 +109,9 @@ import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.anmol.sangeet.web.theme.Sangeet2026StyleGuideScreen
+import com.anmol.sangeet.web.theme.Sangeet2026ThemeProvider
+import com.anmol.sangeet.web.theme.readSangeet2026GateFromUrl
 import org.jetbrains.skia.Image as SkiaImage
 import org.khronos.webgl.Int8Array
 import org.w3c.dom.Audio
@@ -720,6 +723,20 @@ private fun SafeWebArt(
 
 @Composable
 private fun SangeetWebApp() {
+    val gate = remember { readSangeet2026GateFromUrl() }
+    var showStyleGuide by remember { mutableStateOf(gate.v2026Enabled && gate.styleGuideRequested) }
+
+    Sangeet2026ThemeProvider(v2026Enabled = gate.v2026Enabled) {
+        if (gate.v2026Enabled && showStyleGuide) {
+            Sangeet2026StyleGuideScreen(onClose = { showStyleGuide = false })
+            return@Sangeet2026ThemeProvider
+        }
+        SangeetLegacyWebApp()
+    }
+}
+
+@Composable
+private fun SangeetLegacyWebApp() {
     val colorScheme = darkColorScheme(
         primary = WebWinter.Amber,
         background = Color(0xFF0A1418),
