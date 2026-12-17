@@ -113,6 +113,8 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.anmol.sangeet.web.home.Sangeet2026HomeScreen
+import com.anmol.sangeet.web.nav.V2026BottomNavigation
+import com.anmol.sangeet.web.nav.V2026NavDestination
 import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
 import com.anmol.sangeet.web.theme.Sangeet2026StyleGuideScreen
 import com.anmol.sangeet.web.theme.Sangeet2026ThemeProvider
@@ -1091,9 +1093,13 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             ) {
                 val isCompact = maxWidth < 680.dp
 
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (v2026Enabled) Modifier.padding(bottom = 88.dp) else Modifier),
+                ) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        if (!isCompact) {
+                        if (!isCompact && !v2026Enabled) {
                             Column(
                                 modifier = Modifier
                                     .width(220.dp)
@@ -1767,7 +1773,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         }
                     }
 
-                    if (isCompact) {
+                    if (isCompact && !v2026Enabled) {
                         NavigationBar(containerColor = p.bottomNavBg) {
                             listOf(WebRoute.Home, WebRoute.Search, WebRoute.Library, WebRoute.Developers).forEach { route ->
                                 NavigationBarItem(
@@ -1775,11 +1781,52 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                     onClick = { currentRoute = route },
                                     icon = { Text(route.label.take(1), color = if (route == currentRoute) p.selectedNavText else p.textSecondary) },
                                     label = { Text(route.label, fontSize = 10.sp) },
-                                    colors = if (v2026Enabled) sangeet2026NavBarItemColors(tokens) else NavigationBarItemDefaults.colors(),
+                                    colors = NavigationBarItemDefaults.colors(),
                                 )
                             }
                         }
                     }
+                }
+
+                if (v2026Enabled) {
+                    val activePillDest = when {
+                        showProfileDialog -> V2026NavDestination.Profile
+                        currentRoute == WebRoute.Home -> V2026NavDestination.Home
+                        currentRoute == WebRoute.Search -> V2026NavDestination.Search
+                        currentRoute == WebRoute.Library -> V2026NavDestination.Library
+                        else -> null
+                    }
+                    V2026BottomNavigation(
+                        activeDestination = activePillDest,
+                        profileAvatarUrl = customAvatarUrl ?: currentUser?.picture,
+                        profileInitial = (currentUser?.name ?: "S").take(1).uppercase(),
+                        bitmapCache = bitmapCache,
+                        onSelect = { dest ->
+                            when (dest) {
+                                V2026NavDestination.Home -> {
+                                    showProfileDialog = false
+                                    if (currentRoute != WebRoute.Home) currentRoute = WebRoute.Home
+                                }
+                                V2026NavDestination.Search -> {
+                                    showProfileDialog = false
+                                    if (currentRoute != WebRoute.Search) currentRoute = WebRoute.Search
+                                }
+                                V2026NavDestination.Library -> {
+                                    showProfileDialog = false
+                                    if (currentRoute != WebRoute.Library) currentRoute = WebRoute.Library
+                                }
+                                V2026NavDestination.Profile -> {
+                                    showProfileDialog = !showProfileDialog
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(
+                                horizontal = tokens.dock.dockHorizontalMargin,
+                                vertical = tokens.dock.dockGap,
+                            ),
+                    )
                 }
 
                 // Expanded Now Playing (Light-Pastel when v2026 ON, Winter Crystal when OFF)
