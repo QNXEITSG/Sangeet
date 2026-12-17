@@ -115,6 +115,7 @@ import kotlinx.coroutines.launch
 import com.anmol.sangeet.web.home.Sangeet2026HomeScreen
 import com.anmol.sangeet.web.nav.V2026BottomNavigation
 import com.anmol.sangeet.web.nav.V2026NavDestination
+import com.anmol.sangeet.web.player.V2026MiniPlayer
 import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
 import com.anmol.sangeet.web.theme.Sangeet2026StyleGuideScreen
 import com.anmol.sangeet.web.theme.Sangeet2026ThemeProvider
@@ -485,7 +486,7 @@ internal fun PlayVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
 }
 
 @Composable
-private fun PauseVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
+internal fun PauseVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val barW = w * 0.24f
@@ -1093,10 +1094,16 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             ) {
                 val isCompact = maxWidth < 680.dp
 
+                val shellBottomInset = when {
+                    !v2026Enabled -> 0.dp
+                    activeTrack != null -> 164.dp
+                    else -> 88.dp
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (v2026Enabled) Modifier.padding(bottom = 88.dp) else Modifier),
+                        .padding(bottom = shellBottomInset),
                 ) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         if (!isCompact && !v2026Enabled) {
@@ -1722,8 +1729,9 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         }
                     }
 
-                    // Module U4: Docked Pill-Shaped MiniPlayer on Homepage (1:1 matching reference)
-                    activeTrack?.let { track ->
+                    // Module U4: Docked Pill-Shaped MiniPlayer on Homepage (Gate OFF only)
+                    if (!v2026Enabled) {
+                        activeTrack?.let { track ->
                         WinterGlassBox(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1771,6 +1779,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 }
                             }
                         }
+                        }
                     }
 
                     if (isCompact && !v2026Enabled) {
@@ -1796,37 +1805,67 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         currentRoute == WebRoute.Library -> V2026NavDestination.Library
                         else -> null
                     }
-                    V2026BottomNavigation(
-                        activeDestination = activePillDest,
-                        profileAvatarUrl = customAvatarUrl ?: currentUser?.picture,
-                        profileInitial = (currentUser?.name ?: "S").take(1).uppercase(),
-                        bitmapCache = bitmapCache,
-                        onSelect = { dest ->
-                            when (dest) {
-                                V2026NavDestination.Home -> {
-                                    showProfileDialog = false
-                                    if (currentRoute != WebRoute.Home) currentRoute = WebRoute.Home
-                                }
-                                V2026NavDestination.Search -> {
-                                    showProfileDialog = false
-                                    if (currentRoute != WebRoute.Search) currentRoute = WebRoute.Search
-                                }
-                                V2026NavDestination.Library -> {
-                                    showProfileDialog = false
-                                    if (currentRoute != WebRoute.Library) currentRoute = WebRoute.Library
-                                }
-                                V2026NavDestination.Profile -> {
-                                    showProfileDialog = !showProfileDialog
-                                }
-                            }
-                        },
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(
                                 horizontal = tokens.dock.dockHorizontalMargin,
                                 vertical = tokens.dock.dockGap,
                             ),
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(tokens.dock.dockGap),
+                    ) {
+                        activeTrack?.let { track ->
+                            V2026MiniPlayer(
+                                track = track,
+                                isPlaying = isPlaying,
+                                isResolvingAudio = isResolvingAudio,
+                                playbackError = playbackError,
+                                currentTimeSec = currentTimeSec,
+                                durationSec = durationSec,
+                                bitmapCache = bitmapCache,
+                                onOpenNowPlaying = { isMiniPlayerOpen = true },
+                                onTogglePlayPause = {
+                                    if (isResolvingAudio) return@V2026MiniPlayer
+                                    if (usingEmbedFallback) {
+                                        if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
+                                        else { sendEmbedCommand("playVideo"); isPlaying = true }
+                                    } else if (isPlaying) {
+                                        audioPlayer.pause(); isPlaying = false
+                                    } else if (audioPlayer.src.isNotBlank()) {
+                                        audioPlayer.play(); isPlaying = true
+                                    } else {
+                                        playTrack(track)
+                                    }
+                                },
+                            )
+                        }
+                        V2026BottomNavigation(
+                            activeDestination = activePillDest,
+                            profileAvatarUrl = customAvatarUrl ?: currentUser?.picture,
+                            profileInitial = (currentUser?.name ?: "S").take(1).uppercase(),
+                            bitmapCache = bitmapCache,
+                            onSelect = { dest ->
+                                when (dest) {
+                                    V2026NavDestination.Home -> {
+                                        showProfileDialog = false
+                                        if (currentRoute != WebRoute.Home) currentRoute = WebRoute.Home
+                                    }
+                                    V2026NavDestination.Search -> {
+                                        showProfileDialog = false
+                                        if (currentRoute != WebRoute.Search) currentRoute = WebRoute.Search
+                                    }
+                                    V2026NavDestination.Library -> {
+                                        showProfileDialog = false
+                                        if (currentRoute != WebRoute.Library) currentRoute = WebRoute.Library
+                                    }
+                                    V2026NavDestination.Profile -> {
+                                        showProfileDialog = !showProfileDialog
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
 
                 // Expanded Now Playing (Light-Pastel when v2026 ON, Winter Crystal when OFF)
