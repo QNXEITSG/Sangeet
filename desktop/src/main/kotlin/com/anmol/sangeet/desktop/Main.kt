@@ -348,7 +348,18 @@ private fun SangeetDesktopApp() {
 
                         DesktopTab.JAM -> {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Sangeet Jam", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text("Sangeet Listen Together", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                var serverUrlInput by remember { mutableStateOf(jamManager.baseUrl) }
+                                OutlinedTextField(
+                                    value = serverUrlInput,
+                                    onValueChange = {
+                                        serverUrlInput = it
+                                        jamManager.baseUrl = it
+                                    },
+                                    label = { Text("Together Server URL") },
+                                    singleLine = true,
+                                    modifier = Modifier.width(360.dp),
+                                )
                                 OutlinedTextField(
                                     value = displayNameInput,
                                     onValueChange = { displayNameInput = it },
@@ -361,32 +372,52 @@ private fun SangeetDesktopApp() {
                                     }
                                     OutlinedTextField(
                                         value = jamCodeInput,
-                                        onValueChange = { jamCodeInput = it },
-                                        label = { Text("Jam Code") },
+                                        onValueChange = { jamCodeInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                        label = { Text("6-Digit Code") },
                                         singleLine = true,
                                         modifier = Modifier.width(180.dp),
                                     )
                                     Button(onClick = {
                                         userState = userState.copy(lastJamCode = jamCodeInput, displayName = displayNameInput)
                                         DesktopStore.save(userState)
-                                        jamManager.joinOnline(jamCodeInput, displayNameInput.ifBlank { "Desktop Guest" })
+                                        jamManager.joinOnline(jamCodeInput, displayNameInput.ifBlank { "Desktop Listener" })
                                     }) {
                                         Text("Join Jam")
                                     }
-                                    if (jamStatus !is DesktopJamStatus.Idle) {
+                                    if (jamStatus is DesktopJamStatus.Hosting) {
+                                        OutlinedButton(onClick = { jamManager.endSession() }) { Text("End Session") }
+                                    } else if (jamStatus !is DesktopJamStatus.Idle) {
                                         OutlinedButton(onClick = { jamManager.leave() }) { Text("Leave") }
                                     }
                                 }
                                 when (val st = jamStatus) {
-                                    DesktopJamStatus.Idle -> Text("Not connected to a Jam session.")
+                                    DesktopJamStatus.Idle -> Text("Not connected to a Listen Together session.")
                                     is DesktopJamStatus.Connecting -> Text(st.label, color = MaterialTheme.colorScheme.primary)
-                                    is DesktopJamStatus.Hosting -> Text("Hosting Jam! Share code: ${st.code}")
-                                    is DesktopJamStatus.Joined -> {
-                                        Text("Connected to Jam (${st.code}) • ${st.participants.size} participants")
-                                        st.roomState?.queue?.getOrNull(st.roomState.currentIndex)?.let { t ->
-                                            Text("Host playing: ${t.title} — ${t.artists.joinToString(", ")}")
+                                    is DesktopJamStatus.Hosting -> {
+                                        Text("Hosting Room ${st.code} • Seq #${st.seq} • ${st.participants.size + 1} in room", fontWeight = FontWeight.SemiBold)
+                                        st.trackTitle?.let { Text("Synced track: $it (${if (st.isPlaying) "Playing" else "Paused"})") }
+                                        st.participants.forEach { p ->
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("${p.name} (${if (p.isCoHost) "Co-Host" else "Listener"})")
+                                                Button(onClick = {
+                                                    jamManager.setParticipantRole(p.id, if (p.isCoHost) "listener" else "co_host")
+                                                }) {
+                                                    Text(if (p.isCoHost) "Revoke Control" else "Grant Playback Control")
+                                                }
+                                                OutlinedButton(onClick = { jamManager.removeParticipant(p.id) }) {
+                                                    Text("Remove")
+                                                }
+                                            }
                                         }
                                     }
+                                    is DesktopJamStatus.Joined -> {
+                                        val roleLabel = if (st.role == "co_host") "Co-Host Approved" else "Listener"
+                                        Text("Room ${st.code} ($roleLabel) • Host: ${st.hostName} • ${st.participants.size + 1} in room • #${st.seq}")
+                                        st.roomState?.queue?.getOrNull(st.roomState.currentIndex)?.let { t ->
+                                            Text("Synced track: ${t.title} — ${t.artists.joinToString(", ")} (${if (st.roomState.isPlaying) "Playing" else "Paused"})")
+                                        }
+                                    }
+                                    is DesktopJamStatus.Ended -> Text(st.message, color = MaterialTheme.colorScheme.primary)
                                     is DesktopJamStatus.Error -> Text("Error: ${st.message}", color = MaterialTheme.colorScheme.error)
                                 }
                             }
