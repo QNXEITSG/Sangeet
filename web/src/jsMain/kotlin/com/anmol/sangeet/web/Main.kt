@@ -116,6 +116,7 @@ import com.anmol.sangeet.web.home.Sangeet2026HomeScreen
 import com.anmol.sangeet.web.nav.V2026BottomNavigation
 import com.anmol.sangeet.web.nav.V2026NavDestination
 import com.anmol.sangeet.web.player.V2026MiniPlayer
+import com.anmol.sangeet.web.player.V2026NowPlayingScreen
 import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
 import com.anmol.sangeet.web.theme.Sangeet2026StyleGuideScreen
 import com.anmol.sangeet.web.theme.Sangeet2026ThemeProvider
@@ -187,12 +188,12 @@ private data class StreamTarget(
     val embedUrl: String?,
 )
 
-private data class WebLyricLine(
+internal data class WebLyricLine(
     val startSec: Double,
     val text: String,
 )
 
-private data class WebLyricsState(
+internal data class WebLyricsState(
     val lines: List<WebLyricLine> = emptyList(),
     val isSynced: Boolean = false,
     val isInstrumental: Boolean = false,
@@ -424,7 +425,7 @@ private suspend fun fetchBitmap(url: String): ImageBitmap? = runCatching {
     SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
 }.getOrNull()
 
-private fun formatDuration(seconds: Double): String {
+internal fun formatDuration(seconds: Double): String {
     if (!seconds.isFinite() || seconds < 0.0) return "0:00"
     val total = seconds.toInt()
     val m = total / 60
@@ -496,7 +497,7 @@ internal fun PauseVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
 }
 
 @Composable
-private fun PrevVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
+internal fun PrevVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         drawRect(color, topLeft = Offset(w * 0.16f, h * 0.22f), size = Size(w * 0.12f, h * 0.56f))
@@ -511,7 +512,7 @@ private fun PrevVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
 }
 
 @Composable
-private fun NextVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
+internal fun NextVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -526,7 +527,7 @@ private fun NextVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
 }
 
 @Composable
-private fun HeartVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 20.dp) {
+internal fun HeartVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 20.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -542,7 +543,7 @@ private fun HeartVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 20.dp) {
 }
 
 @Composable
-private fun StarVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 15.dp) {
+internal fun StarVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 15.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val cx = size.width / 2f; val cy = size.height / 2f
         val outer = size.minDimension * 0.46f
@@ -574,7 +575,7 @@ private fun BackChevronIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
 }
 
 @Composable
-private fun DownChevronIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
+internal fun DownChevronIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val p = Path().apply {
@@ -597,7 +598,7 @@ private fun EqBarsIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
 }
 
 @Composable
-private fun VerifiedBadgeIcon(sizeDp: Dp = 13.dp) {
+internal fun VerifiedBadgeIcon(sizeDp: Dp = 13.dp) {
     val p = LocalWebPalette.current
     Canvas(modifier = Modifier.size(sizeDp)) {
         drawCircle(p.accent, radius = size.minDimension * 0.46f)
@@ -1797,6 +1798,54 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                     }
                 }
 
+                val miniTrack = activeTrack
+                if (v2026Enabled && isMiniPlayerOpen && miniTrack != null) {
+                    val isLiked = likedItems.any { it.id == miniTrack.id }
+                    val trackRating = ratingsMap[miniTrack.id] ?: 0
+                    V2026NowPlayingScreen(
+                        track = miniTrack,
+                        isCompact = isCompact,
+                        isLiked = isLiked,
+                        trackRating = trackRating,
+                        isPlaying = isPlaying,
+                        isResolvingAudio = isResolvingAudio,
+                        currentTimeSec = currentTimeSec,
+                        durationSec = durationSec,
+                        showLyrics = showLyricsInPlayer,
+                        lyricsState = lyricsState,
+                        bitmapCache = bitmapCache,
+                        bottomDockInset = shellBottomInset,
+                        onCollapse = { isMiniPlayerOpen = false },
+                        onToggleLike = {
+                            val updated = if (isLiked) likedItems.filterNot { it.id == miniTrack.id } else listOf(miniTrack) + likedItems
+                            likedItems = updated
+                            saveStoredItems(LIKED_STORAGE_KEY, updated)
+                        },
+                        onRate = { star ->
+                            val updated = ratingsMap.toMutableMap().also { it[miniTrack.id] = star }
+                            ratingsMap = updated
+                            saveRatingsMap(updated)
+                        },
+                        onPrevious = { skipRelative(-1) },
+                        onTogglePlayPause = {
+                            if (isResolvingAudio) return@V2026NowPlayingScreen
+                            if (usingEmbedFallback) {
+                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
+                                else { sendEmbedCommand("playVideo"); isPlaying = true }
+                            } else if (isPlaying) {
+                                audioPlayer.pause(); isPlaying = false
+                            } else if (audioPlayer.src.isNotBlank()) {
+                                audioPlayer.play(); isPlaying = true
+                            } else {
+                                playTrack(miniTrack)
+                            }
+                        },
+                        onNext = { skipRelative(+1) },
+                        onSeekToSec = { target -> seekToSec(target) },
+                        onToggleLyrics = { showLyricsInPlayer = !showLyricsInPlayer },
+                    )
+                }
+
                 if (v2026Enabled) {
                     val activePillDest = when {
                         showProfileDialog -> V2026NavDestination.Profile
@@ -1846,6 +1895,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                             profileInitial = (currentUser?.name ?: "S").take(1).uppercase(),
                             bitmapCache = bitmapCache,
                             onSelect = { dest ->
+                                isMiniPlayerOpen = false
                                 when (dest) {
                                     V2026NavDestination.Home -> {
                                         showProfileDialog = false
@@ -1868,9 +1918,8 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                     }
                 }
 
-                // Expanded Now Playing (Light-Pastel when v2026 ON, Winter Crystal when OFF)
-                val miniTrack = activeTrack
-                if (isMiniPlayerOpen && miniTrack != null) {
+                // Expanded Now Playing (Legacy Winter Crystal when Gate OFF)
+                if (!v2026Enabled && isMiniPlayerOpen && miniTrack != null) {
                     val isLiked = likedItems.any { it.id == miniTrack.id }
                     val trackRating = ratingsMap[miniTrack.id] ?: 0
                     val bars = remember(miniTrack.id) {

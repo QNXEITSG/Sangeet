@@ -48,7 +48,7 @@ import com.anmol.sangeet.web.WebMediaItem
 import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
 import com.anmol.sangeet.web.theme.wcagContrastRatio
 
-private fun extractRestrainedArtTint(bitmap: ImageBitmap?): Color? {
+internal fun extractRestrainedArtTint(bitmap: ImageBitmap?): Color? {
     if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return null
     return runCatching {
         val map = bitmap.toPixelMap()
