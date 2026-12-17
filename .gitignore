@@ -27,6 +27,9 @@ app/universal/release/
 
 # Local configuration file
 local.properties
+.env
+.env.local
+.env.*.local
 
 # Android Studio IDE files
 *.iml

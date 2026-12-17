@@ -6,6 +6,59 @@ import streamHandler from "../api/stream.js";
 import audioHandler from "../api/audio.js";
 import lyricsHandler from "../api/lyrics.js";
 import callbackHandler from "../api/auth/callback.js";
+import togetherConfigHandler from "../api/together/config.js";
+import togetherCreateHandler from "../api/together/create.js";
+import togetherJoinHandler from "../api/together/join.js";
+import togetherStateHandler from "../api/together/state.js";
+import togetherSyncHandler from "../api/together/sync.js";
+import togetherLeaveHandler from "../api/together/leave.js";
+import togetherEndHandler from "../api/together/end.js";
+
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  const content = fs.readFileSync(filePath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let val = line.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvFile(path.resolve(".env.local"));
+loadEnvFile(path.resolve(".env"));
+
+function readRequestBody(req) {
+  return new Promise((resolve) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+      resolve(undefined);
+      return;
+    }
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      if (!raw.trim()) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        resolve(raw);
+      }
+    });
+    req.on("error", () => resolve({}));
+  });
+}
 
 const DEV_DIR = path.resolve("web/build/kotlin-webpack/js/developmentExecutable");
 const SYNC_DIR = path.resolve("web/build/js/packages/Sangeet-web/kotlin");
@@ -51,6 +104,16 @@ const server = http.createServer(async (req, res) => {
     if (urlObj.pathname === "/api/audio") return await audioHandler(req, wrapped);
     if (urlObj.pathname === "/api/lyrics") return await lyricsHandler(req, wrapped);
     if (urlObj.pathname === "/api/auth/callback") return await callbackHandler(req, wrapped);
+    if (urlObj.pathname.startsWith("/api/together/")) {
+      req.body = await readRequestBody(req);
+      if (urlObj.pathname === "/api/together/config") return await togetherConfigHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/create") return await togetherCreateHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/join") return await togetherJoinHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/state") return await togetherStateHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/sync") return await togetherSyncHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/leave") return await togetherLeaveHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/end") return await togetherEndHandler(req, wrapped);
+    }
 
     const rel = urlObj.pathname === "/" ? "index.html" : urlObj.pathname.replace(/^\/+/, "");
     const candidates = [

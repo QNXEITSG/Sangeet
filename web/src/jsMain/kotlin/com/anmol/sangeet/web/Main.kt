@@ -77,6 +77,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import com.anmol.sangeet.web.together.TogetherRole
+import com.anmol.sangeet.web.together.TogetherSessionState
+import com.anmol.sangeet.web.together.V2026ListenTogetherClient
+import com.anmol.sangeet.web.together.V2026ListenTogetherScreen
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -855,6 +859,12 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
         var ratingsMap by remember { mutableStateOf(loadRatingsMap()) }
         var jamRoomCode by remember { mutableStateOf("") }
         var jamStatusText by remember { mutableStateOf("Not connected") }
+        val applyRemoteSyncRef = remember { mutableStateOf<((TogetherSessionState) -> Unit)?>(null) }
+        val togetherClient = remember(scope) {
+            V2026ListenTogetherClient(scope) { remote ->
+                applyRemoteSyncRef.value?.invoke(remote)
+            }
+        }
 
         var currentUser by remember { mutableStateOf(loadStoredUser()) }
         var customAvatarUrl by remember { mutableStateOf(localStorage.getItem(AVATAR_STORAGE_KEY)) }
@@ -931,7 +941,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             }
         }
 
-        fun seekToSec(targetSec: Double) {
+        fun seekToSec(targetSec: Double, broadcastToSession: Boolean = true) {
             val maxSec = if (durationSec > 0.0) durationSec else (targetSec + 600.0)
             val clamped = targetSec.coerceIn(0.0, maxSec)
             currentTimeSec = clamped
@@ -940,11 +950,22 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             } else {
                 audioPlayer.currentTime = clamped
             }
+            if (broadcastToSession && togetherClient.uiState.role == TogetherRole.Host) {
+                togetherClient.syncPlayback(
+                    trackId = activeTrack?.id,
+                    trackTitle = activeTrack?.title,
+                    trackArtist = activeTrack?.subtitle,
+                    trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                    isPlaying = isPlaying,
+                    positionMs = (clamped * 1000.0).toLong(),
+                    action = "seek",
+                )
+            }
         }
 
         fun seekBySec(deltaSec: Double) = seekToSec(currentTimeSec + deltaSec)
 
-        fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null) {
+        fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null, broadcastToSession: Boolean = true) {
             if (sourceList != null && sourceList.isNotEmpty()) queue = sourceList
             activeTrack = item
             playbackError = null
@@ -976,6 +997,17 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             }
 
             // Play synchronously via same-origin /api/audio proxy (preserves user-gesture unlock & avoids IP 403)
+            if (broadcastToSession && togetherClient.uiState.role == TogetherRole.Host) {
+                togetherClient.syncPlayback(
+                    trackId = item.id,
+                    trackTitle = item.title,
+                    trackArtist = item.subtitle,
+                    trackThumbnailUrl = item.thumbnailUrl,
+                    isPlaying = true,
+                    positionMs = 0L,
+                    action = "track_change",
+                )
+            }
             val proxyAudioUrl = "/api/audio?id=${encodeURIComponent(item.id)}"
             audioPlayer.src = proxyAudioUrl
             audioPlayer.volume = volume.toDouble()
@@ -1023,6 +1055,68 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                 }
             }
             playTrack(queue[nextIdx])
+        }
+
+        fun togglePlayPause(fallbackTrack: WebMediaItem) {
+            if (isResolvingAudio) return
+            val nextPlaying: Boolean
+            if (usingEmbedFallback) {
+                if (isPlaying) {
+                    sendEmbedCommand("pauseVideo")
+                    isPlaying = false
+                    nextPlaying = false
+                } else {
+                    sendEmbedCommand("playVideo")
+                    isPlaying = true
+                    nextPlaying = true
+                }
+            } else if (isPlaying) {
+                audioPlayer.pause()
+                isPlaying = false
+                nextPlaying = false
+            } else if (audioPlayer.src.isNotBlank()) {
+                audioPlayer.play()
+                isPlaying = true
+                nextPlaying = true
+            } else {
+                playTrack(fallbackTrack)
+                return
+            }
+            if (togetherClient.uiState.role == TogetherRole.Host) {
+                togetherClient.syncPlayback(
+                    trackId = activeTrack?.id ?: fallbackTrack.id,
+                    trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                    trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                    trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                    isPlaying = nextPlaying,
+                    positionMs = (currentTimeSec * 1000.0).toLong(),
+                    action = if (nextPlaying) "play" else "pause",
+                )
+            }
+        }
+
+        applyRemoteSyncRef.value = { remote ->
+            val remoteTrackId = remote.trackId
+            if (!remoteTrackId.isNullOrBlank() && activeTrack?.id != remoteTrackId) {
+                val syncedItem = WebMediaItem(
+                    id = remoteTrackId,
+                    title = remote.trackTitle ?: "Synced Track",
+                    subtitle = remote.trackArtist ?: "Listen Together",
+                    thumbnailUrl = remote.trackThumbnailUrl,
+                )
+                playTrack(syncedItem, broadcastToSession = false)
+            }
+            val targetSec = remote.positionMs.toDouble() / 1000.0
+            if (kotlin.math.abs(currentTimeSec - targetSec) > 2.5) {
+                seekToSec(targetSec, broadcastToSession = false)
+            }
+            if (remote.isPlaying && !isPlaying && activeTrack != null && !isResolvingAudio) {
+                if (usingEmbedFallback) sendEmbedCommand("playVideo") else if (audioPlayer.src.isNotBlank()) audioPlayer.play()
+                isPlaying = true
+            } else if (!remote.isPlaying && isPlaying) {
+                if (usingEmbedFallback) sendEmbedCommand("pauseVideo") else audioPlayer.pause()
+                isPlaying = false
+            }
         }
 
         DisposableEffect(audioPlayer) {
@@ -1657,40 +1751,75 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 }
 
                                 WebRoute.Jam -> {
-                                    Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text("Jam Together", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                        Text("Join a Sangeet Jam room from Android or Windows Desktop.", color = p.textSecondary, fontSize = 14.sp)
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (p.isLight) p.surfaceMuted else p.surfaceFill)
-                                                .border(1.dp, p.borderEnd, RoundedCornerShape(12.dp))
-                                                .padding(14.dp),
-                                        ) {
-                                            BasicTextField(
-                                                value = jamRoomCode,
-                                                onValueChange = { jamRoomCode = it.uppercase().take(12) },
-                                                singleLine = true,
-                                                textStyle = TextStyle(color = p.textPrimary, fontSize = 15.sp),
-                                                cursorBrush = SolidColor(p.accentAccessible),
-                                                modifier = Modifier.fillMaxWidth(),
-                                                decorationBox = { inner ->
-                                                    if (jamRoomCode.isEmpty()) Text("Enter Jam Room Code", color = p.textSecondary)
-                                                    inner()
-                                                },
-                                            )
+                                    if (v2026Enabled) {
+                                        val bottomInset = if (activeTrack != null) 180 else 104
+                                        V2026ListenTogetherScreen(
+                                            state = togetherClient.uiState,
+                                            userDisplayName = currentUser?.name ?: "Host",
+                                            activeTrackTitle = activeTrack?.title,
+                                            activeTrackArtist = activeTrack?.subtitle,
+                                            hasActiveTrack = activeTrack != null,
+                                            bottomInsetDp = bottomInset,
+                                            onBack = { currentRoute = WebRoute.Home },
+                                            onCheckConfig = { togetherClient.checkConfig() },
+                                            onCreateSession = {
+                                                togetherClient.createSession(
+                                                    hostName = currentUser?.name ?: "Host",
+                                                    trackId = activeTrack?.id,
+                                                    trackTitle = activeTrack?.title,
+                                                    trackArtist = activeTrack?.subtitle,
+                                                    trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                                                    isPlaying = isPlaying,
+                                                    positionMs = (currentTimeSec * 1000.0).toLong(),
+                                                )
+                                            },
+                                            onJoinSession = { code ->
+                                                togetherClient.joinSession(
+                                                    rawCode = code,
+                                                    displayName = currentUser?.name ?: "Listener",
+                                                )
+                                            },
+                                            onLeaveSession = { togetherClient.leaveSession() },
+                                            onEndSession = { togetherClient.endSession() },
+                                            onDismissEnded = { togetherClient.leaveSession() },
+                                            onClearError = { togetherClient.clearError() },
+                                        )
+                                    } else {
+                                        Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Text("Jam Together", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                            Text("Join a Sangeet Jam room from Android or Windows Desktop.", color = p.textSecondary, fontSize = 14.sp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (p.isLight) p.surfaceMuted else p.surfaceFill)
+                                                    .border(1.dp, p.borderEnd, RoundedCornerShape(12.dp))
+                                                    .padding(14.dp),
+                                            ) {
+                                                BasicTextField(
+                                                    value = jamRoomCode,
+                                                    onValueChange = { jamRoomCode = it.uppercase().take(12) },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(color = p.textPrimary, fontSize = 15.sp),
+                                                    cursorBrush = SolidColor(p.accentAccessible),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    decorationBox = { inner ->
+                                                        if (jamRoomCode.isEmpty()) Text("Enter Jam Room Code", color = p.textSecondary)
+                                                        inner()
+                                                    },
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        jamStatusText = if (jamRoomCode.isBlank()) "Enter a valid room code first." else "Ready for room $jamRoomCode — start playback on host."
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = p.accentAccessible, contentColor = p.onAccentAccessible),
+                                                ) { Text("Join Room") }
+                                                OutlinedButton(onClick = { jamRoomCode = ""; jamStatusText = "Not connected" }) { Text("Leave") }
+                                            }
+                                            Text(jamStatusText, color = p.highlight, fontSize = 13.sp)
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Button(
-                                                onClick = {
-                                                    jamStatusText = if (jamRoomCode.isBlank()) "Enter a valid room code first." else "Ready for room $jamRoomCode — start playback on host."
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = p.accentAccessible, contentColor = p.onAccentAccessible),
-                                            ) { Text("Join Room") }
-                                            OutlinedButton(onClick = { jamRoomCode = ""; jamStatusText = "Not connected" }) { Text("Leave") }
-                                        }
-                                        Text(jamStatusText, color = p.highlight, fontSize = 13.sp)
                                     }
                                 }
 
@@ -1755,19 +1884,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                         .size(40.dp)
                                         .clip(CircleShape)
                                         .background(p.playCircleBg)
-                                        .clickable {
-                                            if (isResolvingAudio) return@clickable
-                                            if (usingEmbedFallback) {
-                                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                                else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                            } else if (isPlaying) {
-                                                audioPlayer.pause(); isPlaying = false
-                                            } else if (audioPlayer.src.isNotBlank()) {
-                                                audioPlayer.play(); isPlaying = true
-                                            } else {
-                                                playTrack(track)
-                                            }
-                                        },
+                                        .clickable { togglePlayPause(track) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isResolvingAudio) {
@@ -1827,19 +1944,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                             saveRatingsMap(updated)
                         },
                         onPrevious = { skipRelative(-1) },
-                        onTogglePlayPause = {
-                            if (isResolvingAudio) return@V2026NowPlayingScreen
-                            if (usingEmbedFallback) {
-                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                else { sendEmbedCommand("playVideo"); isPlaying = true }
-                            } else if (isPlaying) {
-                                audioPlayer.pause(); isPlaying = false
-                            } else if (audioPlayer.src.isNotBlank()) {
-                                audioPlayer.play(); isPlaying = true
-                            } else {
-                                playTrack(miniTrack)
-                            }
-                        },
+                        onTogglePlayPause = { togglePlayPause(miniTrack) },
                         onNext = { skipRelative(+1) },
                         onSeekToSec = { target -> seekToSec(target) },
                         onToggleLyrics = { showLyricsInPlayer = !showLyricsInPlayer },
@@ -1874,19 +1979,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 durationSec = durationSec,
                                 bitmapCache = bitmapCache,
                                 onOpenNowPlaying = { isMiniPlayerOpen = true },
-                                onTogglePlayPause = {
-                                    if (isResolvingAudio) return@V2026MiniPlayer
-                                    if (usingEmbedFallback) {
-                                        if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                        else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                    } else if (isPlaying) {
-                                        audioPlayer.pause(); isPlaying = false
-                                    } else if (audioPlayer.src.isNotBlank()) {
-                                        audioPlayer.play(); isPlaying = true
-                                    } else {
-                                        playTrack(track)
-                                    }
-                                },
+                                onTogglePlayPause = { togglePlayPause(track) },
                             )
                         }
                         V2026BottomNavigation(
@@ -2105,19 +2198,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                             }
                             TextButton(onClick = { skipRelative(-1) }) { PrevVectorIcon(color = p.textPrimary, sizeDp = 20.dp) }
                             WebCrystalButton(
-                                onClick = {
-                                    if (isResolvingAudio) return@WebCrystalButton
-                                    if (usingEmbedFallback) {
-                                        if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                        else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                    } else if (isPlaying) {
-                                        audioPlayer.pause(); isPlaying = false
-                                    } else if (audioPlayer.src.isNotBlank()) {
-                                        audioPlayer.play(); isPlaying = true
-                                    } else {
-                                        playTrack(miniTrack)
-                                    }
-                                },
+                                onClick = { togglePlayPause(miniTrack) },
                                 size = 68.dp,
                                 isPlaying = isPlaying,
                                 trackSeed = miniTrack.id,
