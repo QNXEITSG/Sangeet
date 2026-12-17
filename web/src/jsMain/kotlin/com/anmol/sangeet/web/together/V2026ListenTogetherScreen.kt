@@ -54,6 +54,8 @@ fun V2026ListenTogetherScreen(
     activeTrackTitle: String?,
     activeTrackArtist: String?,
     hasActiveTrack: Boolean,
+    audioUnlockRequired: Boolean,
+    playbackErrorMessage: String?,
     bottomInsetDp: Int,
     onBack: () -> Unit,
     onCheckConfig: () -> Unit,
@@ -61,6 +63,10 @@ fun V2026ListenTogetherScreen(
     onJoinSession: (String) -> Unit,
     onLeaveSession: () -> Unit,
     onEndSession: () -> Unit,
+    onGrantCoHost: (String) -> Unit,
+    onRevokeCoHost: (String) -> Unit,
+    onRemoveParticipant: (String) -> Unit,
+    onUnlockAudio: () -> Unit,
     onDismissEnded: () -> Unit,
     onClearError: () -> Unit,
 ) {
@@ -313,13 +319,75 @@ fun V2026ListenTogetherScreen(
                                 color = c.textPrimary,
                                 style = t.label,
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(s.xs),
-                                verticalArrangement = Arrangement.spacedBy(s.xs),
-                            ) {
-                                ParticipantChip(name = "${session.hostName} (Host)", isHost = true)
-                                state.participants.forEach { p ->
-                                    ParticipantChip(name = p.displayName, isHost = false)
+                            ParticipantChip(name = "${session.hostName} (Host)", isHost = true, isCoHost = false)
+                            state.participants.forEach { p ->
+                                val isCoHost = p.role == "co_host"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(sh.controlSmall))
+                                        .background(c.surfaceSubtle)
+                                        .border(1.dp, c.outline, RoundedCornerShape(sh.controlSmall))
+                                        .padding(horizontal = s.sm, vertical = s.xs),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(s.xs),
+                                    ) {
+                                        ParticipantChip(
+                                            name = p.displayName,
+                                            isHost = false,
+                                            isCoHost = isCoHost,
+                                        )
+                                        if (isCoHost) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(sh.pill))
+                                                    .background(c.chipPink)
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Co-Host",
+                                                    color = c.brandAccessible,
+                                                    style = t.caption,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(s.xs),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                if (isCoHost) onRevokeCoHost(p.participantId)
+                                                else onGrantCoHost(p.participantId)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isCoHost) c.chipPink else c.chipLavender,
+                                                contentColor = c.textPrimary,
+                                            ),
+                                            shape = RoundedCornerShape(sh.pill),
+                                            modifier = Modifier.height(36.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isCoHost) "Revoke Control" else "Grant Playback Control",
+                                                style = t.caption,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onRemoveParticipant(p.participantId) },
+                                            shape = RoundedCornerShape(sh.pill),
+                                            modifier = Modifier.height(36.dp),
+                                        ) {
+                                            Text("Remove", color = c.error, style = t.caption)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -339,8 +407,9 @@ fun V2026ListenTogetherScreen(
                     }
                 }
 
-                state.role == TogetherRole.Listener && state.session != null -> {
+                (state.role == TogetherRole.Listener || state.role == TogetherRole.CoHost) && state.session != null -> {
                     val session = state.session
+                    val isCoHost = state.role == TogetherRole.CoHost
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -356,24 +425,46 @@ fun V2026ListenTogetherScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column {
-                                Text("LISTENING WITH ${session.hostName.uppercase()}", color = c.textSecondary, style = t.caption)
+                                Text(
+                                    text = if (isCoHost) "CO-HOST WITH ${session.hostName.uppercase()}" else "LISTENING WITH ${session.hostName.uppercase()}",
+                                    color = if (isCoHost) c.brandAccessible else c.textSecondary,
+                                    style = t.caption,
+                                    fontWeight = if (isCoHost) FontWeight.Bold else FontWeight.Normal,
+                                )
                                 Text(
                                     text = "Room ${session.code}",
                                     color = c.textPrimary,
                                     style = t.title,
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(sh.pill))
-                                    .background(c.chipLavender)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = "${maxOf(1, state.presenceCount, state.participants.size + 1)} in room",
-                                    color = c.textPrimary,
-                                    style = t.caption,
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(s.xs)) {
+                                if (isCoHost) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(sh.pill))
+                                            .background(c.chipPink)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = "Co-Host Approved",
+                                            color = c.brandAccessible,
+                                            style = t.caption,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(sh.pill))
+                                        .background(c.chipLavender)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "${maxOf(1, state.presenceCount, state.participants.size + 1)} in room",
+                                        color = c.textPrimary,
+                                        style = t.caption,
+                                    )
+                                }
                             }
                         }
 
@@ -385,9 +476,45 @@ fun V2026ListenTogetherScreen(
                             seq = session.seq,
                         )
 
+                        if (audioUnlockRequired || (!playbackErrorMessage.isNullOrBlank() && session.isPlaying)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(sh.controlSmall))
+                                    .background(c.chipPink)
+                                    .border(1.dp, c.brandAccessible.copy(alpha = 0.4f), RoundedCornerShape(sh.controlSmall))
+                                    .padding(s.sm),
+                                verticalArrangement = Arrangement.spacedBy(s.xs),
+                            ) {
+                                Text(
+                                    text = playbackErrorMessage ?: "Browser blocked automatic audio playback (Safari/mobile gesture policy).",
+                                    color = c.textPrimary,
+                                    style = t.caption,
+                                )
+                                Button(
+                                    onClick = onUnlockAudio,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = c.brandAccessible,
+                                        contentColor = c.onBrandAccessible,
+                                    ),
+                                    shape = RoundedCornerShape(sh.pill),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .semantics { contentDescription = "Tap to Start Listening" },
+                                ) {
+                                    Text("Tap to Start Listening", style = t.label)
+                                }
+                            }
+                        }
+
                         Text(
-                            text = "Playback is controlled by ${session.hostName}. Track changes, play/pause, and seeks sync automatically.",
-                            color = c.textSecondary,
+                            text = if (isCoHost) {
+                                "Co-Host playback control is active. Play/pause, skip, seek, and track changes sync to everyone in the room."
+                            } else {
+                                "Playback is controlled by ${session.hostName} or approved Co-Hosts. Track changes, play/pause, and seeks sync automatically."
+                            },
+                            color = if (isCoHost) c.textPrimary else c.textSecondary,
                             style = t.caption,
                         )
 
@@ -594,7 +721,7 @@ private fun SyncedTrackCard(
 }
 
 @Composable
-private fun ParticipantChip(name: String, isHost: Boolean) {
+private fun ParticipantChip(name: String, isHost: Boolean, isCoHost: Boolean = false) {
     val tokens = LocalSangeet2026Tokens.current
     val c = tokens.colors
     val t = tokens.typography
@@ -602,7 +729,7 @@ private fun ParticipantChip(name: String, isHost: Boolean) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(sh.pill))
-            .background(if (isHost) c.chipPink else c.chipLavender)
+            .background(if (isHost || isCoHost) c.chipPink else c.chipLavender)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -611,7 +738,7 @@ private fun ParticipantChip(name: String, isHost: Boolean) {
             modifier = Modifier
                 .size(8.dp)
                 .clip(CircleShape)
-                .background(if (isHost) c.brandAccessible else c.success),
+                .background(if (isHost || isCoHost) c.brandAccessible else c.success),
         )
         Text(
             text = name,

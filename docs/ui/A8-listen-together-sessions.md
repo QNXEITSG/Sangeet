@@ -1,31 +1,21 @@
-# Task A8 — Listen Together (Session Creation, Joining & Playback Synchronization)
+# Task A8 & A8.1 — Listen Together (Sessions, Realtime Sync & Co-Host Playback Control)
 
 ## Overview
-Task A8 implements real-time **Listen Together** rooms on `:web` behind the `?v2026=1` feature gate using:
-- **Persistence & Authorization:** Supabase PostgreSQL (`public.together_sessions`, `public.together_participants`) with Row Level Security (RLS) enabled and `anon`/`authenticated` table privileges revoked.
-- **Serverless API:** Vercel Node.js ESM endpoints under `/api/together/*` (`config`, `create`, `join`, `state`, `sync`, `leave`, `end`) using `SUPABASE_SERVICE_ROLE_KEY` strictly server-side.
-- **Realtime Transport:** Supabase Realtime WebSockets (`wss://<project>.supabase.co/realtime/v1/websocket`, Phoenix v1 protocol) for instant `playback_sync`, `session_ended`, `participant_joined`, `participant_left`, and Presence tracking, paired with `/api/together/state` recovery on reconnect.
+Task A8 + A8.1 implements real-time **Listen Together** rooms on `:web` behind `?v2026=1` using:
+- **Persistence & Authorization:** Supabase PostgreSQL (`public.together_sessions`, `public.together_participants`) with Row Level Security (RLS) enabled and `anon`/`authenticated` privileges revoked.
+- **Serverless API:** Vercel Node.js ESM endpoints under `/api/together/*` (`config`, `create`, `join`, `state`, `sync`, `permission`, `leave`, `end`) using `SUPABASE_SERVICE_ROLE_KEY` strictly server-side.
+- **Realtime Transport:** Supabase Realtime WebSockets (`wss://<project>.supabase.co/realtime/v1/websocket`, Phoenix v1 protocol) for `playback_sync`, `role_updated`, `participant_removed`, `session_ended`, `participant_joined`, `participant_left`, and Presence tracking, paired with `/api/together/state` recovery on reconnect.
 
-## Architecture & Files
-- `supabase/a8_listen_together.sql`: Idempotent SQL schema, indexes, and RLS lockdown (`revoke all on table ... from anon, authenticated`).
-- `api/together/_supabase.js`: Server-side Supabase REST + Realtime Broadcast helpers, SHA-256 token hashing, and 6-digit numeric code generator (`000000`–`999999`).
-- `api/together/config.js`: Returns `{ configured, supabaseUrl, supabaseAnonKey }` (never exposes `SUPABASE_SERVICE_ROLE_KEY`).
-- `api/together/create.js`: Generates a unique 6-digit session code with collision retry and returns an ephemeral `hostToken` (stored hashed in `host_token_hash`).
-- `api/together/join.js`: Validates `/^\d{6}$/` codes (preserving leading zeroes), verifies `status = 'active'` and `expires_at`, registers a listener in `together_participants`, and returns `guestToken`.
-- `api/together/state.js`: Returns sanitized session state and participant list (strips token hashes).
-- `api/together/sync.js`: Host-authorized (`host_token_hash` check, `403` for guests/unauthorized callers) monotonic `seq` playback update + Realtime broadcast.
-- `api/together/leave.js`: Guest-authorized listener departure without terminating the host session.
-- `api/together/end.js`: Host-authorized session termination + Realtime `session_ended` broadcast.
-- `scripts/local-dev-server.mjs`: Loads `.env.local`/`.env` locally, parses JSON request bodies, and routes `/api/together/*`.
-- `web/src/jsMain/kotlin/com/anmol/sangeet/web/together/V2026ListenTogetherClient.kt`: Kotlin/JS HTTP + Supabase Realtime WebSocket client with `seq` monotonicity, 25s Phoenix heartbeats, and automatic reconnect + state recovery.
-- `web/src/jsMain/kotlin/com/anmol/sangeet/web/together/V2026ListenTogetherScreen.kt`: Light-pastel `Sangeet2026Theme` UI covering Entry, Host Active, Listener Active, Session Ended, Error, and Backend Not Configured states.
-- `web/src/jsMain/kotlin/com/anmol/sangeet/web/Main.kt`: Wires `WebRoute.Jam` (when `v2026Enabled == true`) to `V2026ListenTogetherScreen`, hooks host playback (`playTrack`, `togglePlayPause`, `seekToSec`), and applies remote sync on listeners without feedback loops. Legacy `WebRoute.Jam` (`v2026Enabled == false`) is unchanged.
+## A8.1 Co-Host Expansion & Migration
+- `supabase/a8_cohost_migration.sql`: Expands `together_participants_role_check` to `('host', 'co_host', 'listener')`.
+- `api/together/permission.js`: Host-only (`hostToken` verified against `host_token_hash`) endpoint to grant `co_host`, revoke to `listener`, or remove a participant, broadcasting `role_updated` / `participant_removed`.
+- `api/together/sync.js`: Accepts either `hostToken` OR (`participantId` + `guestToken` with `role === 'co_host'`); uses optimistic `seq=eq.<currentSeq>` compare-and-swap (up to 4 retries) so simultaneous Host/Co-Host commands converge monotonically.
+- `web/src/jsMain/kotlin/com/anmol/sangeet/web/together/V2026ListenTogetherClient.kt`: Adds `TogetherRole.CoHost`, `canControlPlayback`, `setParticipantRole`, `removeParticipant`, and real-time `role_updated` / `participant_removed` handling.
+- `web/src/jsMain/kotlin/com/anmol/sangeet/web/together/V2026ListenTogetherScreen.kt`: Adds Host-only **Grant Playback Control** / **Revoke Control** / **Remove** controls, `Co-Host` / `Co-Host Approved` badges, and Safari **"Tap to Start Listening"** audio-unlock prompt.
+- `web/src/jsMain/kotlin/com/anmol/sangeet/web/Main.kt`: Wires `canControlPlayback` into `playTrack`, `togglePlayPause`, `seekToSec`, configures `HTMLAudioElement` (`playsinline="true"`, `preload="auto"`), and handles `NotAllowedError` promise rejections via `audioUnlockRequired`.
 
-## Security Policies
-- `.gitignore` excludes `.env`, `.env.local`, and `.env.*.local`.
-- `SUPABASE_SERVICE_ROLE_KEY` is read only in `api/together/_supabase.js` and never serialized to browser responses or Kotlin/JS code.
-- `host_token_hash` and `guest_token_hash` are SHA-256 digests stored in Postgres and stripped from all public API responses.
-- Direct `anon` REST queries to `together_sessions` and `together_participants` are denied (`HTTP 401`, SQLSTATE `42501`).
-
-## Known Audio Limitation (Tracked Separately)
-During two-client browser verification, `/api/audio?id=...` returned **HTTP 403 Forbidden** from upstream YouTube CDN (`googlevideo.com`) on both Host and Listener, causing both clients to fall back to `/api/stream` + the YouTube embed iframe (`https://www.youtube.com/embed/...`). Session metadata, play/pause state, track changes, and participant presence synchronize end-to-end; synchronized listening is **not** marked production-ready until direct listener audio playback (without HTTP 403) is resolved and verified.
+## Audio `/api/audio.js` 1 MB Chunk Fix & Remaining Limitation
+- `api/audio.js` `CHUNK_BYTES` was reduced from `2 * 1024 * 1024` (2 MB) to `1024 * 1024` (1 MB).
+- **Verified:** Initial `Range: bytes=0-` now returns **HTTP 206** (`bytes 0-1048575/6336206`, `audio/mp4`, `1048576` bytes).
+- **Remaining Limitation:** Upstream `googlevideo.com` still rejects byte offsets `>= 1048576` (`bytes=1048576-`) with **HTTP 403**, causing `:web` to fall back to the YouTube embed iframe after the first 1 MB chunk. Resolving full-track `<audio>` streaming past 1 MB requires URL-resolution/PO-token changes in `api/audio.js` (not authorized in A8.1).
+- **A8.2 Hold:** Android (`app/`) and Windows (`desktop/`) native clients remain untouched on `echofy-server.onrender.com` until A8.2 approval.

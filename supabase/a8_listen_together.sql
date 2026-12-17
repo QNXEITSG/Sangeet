@@ -26,7 +26,7 @@ create table if not exists public.together_participants (
   participant_id text not null,
   guest_token_hash text not null,
   display_name text not null default 'Listener',
-  role text not null default 'listener' check (role in ('host', 'listener')),
+  role text not null default 'listener' check (role in ('host', 'co_host', 'listener')),
   joined_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now(),
   unique (session_code, participant_id)

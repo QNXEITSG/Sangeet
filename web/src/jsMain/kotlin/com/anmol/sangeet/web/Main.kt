@@ -822,7 +822,13 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
 
     MaterialTheme(colorScheme = colorScheme) {
         val scope = rememberCoroutineScope()
-        val audioPlayer = remember { Audio() }
+        val audioPlayer = remember {
+            Audio().apply {
+                setAttribute("playsinline", "true")
+                preload = "auto"
+            }
+        }
+        var audioUnlockRequired by remember { mutableStateOf(false) }
         val bitmapCache = remember { mutableStateMapOf<String, ImageBitmap?>() }
         val lyricsCache = remember { mutableStateMapOf<String, WebLyricsState>() }
 
@@ -950,7 +956,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             } else {
                 audioPlayer.currentTime = clamped
             }
-            if (broadcastToSession && togetherClient.uiState.role == TogetherRole.Host) {
+            if (broadcastToSession && togetherClient.uiState.canControlPlayback) {
                 togetherClient.syncPlayback(
                     trackId = activeTrack?.id,
                     trackTitle = activeTrack?.title,
@@ -997,7 +1003,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             }
 
             // Play synchronously via same-origin /api/audio proxy (preserves user-gesture unlock & avoids IP 403)
-            if (broadcastToSession && togetherClient.uiState.role == TogetherRole.Host) {
+            if (broadcastToSession && togetherClient.uiState.canControlPlayback) {
                 togetherClient.syncPlayback(
                     trackId = item.id,
                     trackTitle = item.title,
@@ -1015,28 +1021,37 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                 onFulfilled = {
                     isResolvingAudio = false
                     isPlaying = true
+                    audioUnlockRequired = false
                 },
-                onRejected = {
-                    // Fallback to /api/stream embedUrl if direct proxy playback was rejected
-                    scope.launch {
-                        fetchStreamTarget(item.id)
-                            .onSuccess { target ->
-                                currentEmbedUrl = target.embedUrl
-                                if (target.embedUrl != null) {
-                                    mountEmbedFrame(target.embedUrl)
-                                    isResolvingAudio = false
-                                    isPlaying = true
-                                } else {
+                onRejected = { err ->
+                    val errText = err?.toString().orEmpty()
+                    if (errText.contains("NotAllowedError", ignoreCase = true) || errText.contains("user didn't interact", ignoreCase = true)) {
+                        isResolvingAudio = false
+                        isPlaying = false
+                        audioUnlockRequired = true
+                        playbackError = "Tap to Start Listening"
+                    } else {
+                        // Fallback to /api/stream embedUrl if direct proxy playback was rejected
+                        scope.launch {
+                            fetchStreamTarget(item.id)
+                                .onSuccess { target ->
+                                    currentEmbedUrl = target.embedUrl
+                                    if (target.embedUrl != null) {
+                                        mountEmbedFrame(target.embedUrl)
+                                        isResolvingAudio = false
+                                        isPlaying = true
+                                    } else {
+                                        isResolvingAudio = false
+                                        isPlaying = false
+                                        playbackError = "Tap Play to start"
+                                    }
+                                }
+                                .onFailure {
                                     isResolvingAudio = false
                                     isPlaying = false
                                     playbackError = "Tap Play to start"
                                 }
-                            }
-                            .onFailure {
-                                isResolvingAudio = false
-                                isPlaying = false
-                                playbackError = "Tap Play to start"
-                            }
+                        }
                     }
                 },
             )
@@ -1075,14 +1090,29 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                 isPlaying = false
                 nextPlaying = false
             } else if (audioPlayer.src.isNotBlank()) {
-                audioPlayer.play()
-                isPlaying = true
+                audioPlayer.play().then(
+                    onFulfilled = {
+                        isPlaying = true
+                        audioUnlockRequired = false
+                        playbackError = null
+                    },
+                    onRejected = { err ->
+                        val errText = err?.toString().orEmpty()
+                        isPlaying = false
+                        if (errText.contains("NotAllowedError", ignoreCase = true)) {
+                            audioUnlockRequired = true
+                            playbackError = "Tap to Start Listening"
+                        } else {
+                            playbackError = errText.ifBlank { "Playback failed" }
+                        }
+                    },
+                )
                 nextPlaying = true
             } else {
                 playTrack(fallbackTrack)
                 return
             }
-            if (togetherClient.uiState.role == TogetherRole.Host) {
+            if (togetherClient.uiState.canControlPlayback) {
                 togetherClient.syncPlayback(
                     trackId = activeTrack?.id ?: fallbackTrack.id,
                     trackTitle = activeTrack?.title ?: fallbackTrack.title,
@@ -1111,8 +1141,28 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                 seekToSec(targetSec, broadcastToSession = false)
             }
             if (remote.isPlaying && !isPlaying && activeTrack != null && !isResolvingAudio) {
-                if (usingEmbedFallback) sendEmbedCommand("playVideo") else if (audioPlayer.src.isNotBlank()) audioPlayer.play()
-                isPlaying = true
+                if (usingEmbedFallback) {
+                    sendEmbedCommand("playVideo")
+                    isPlaying = true
+                } else if (audioPlayer.src.isNotBlank()) {
+                    audioPlayer.play().then(
+                        onFulfilled = {
+                            isPlaying = true
+                            audioUnlockRequired = false
+                            playbackError = null
+                        },
+                        onRejected = { err ->
+                            val errText = err?.toString().orEmpty()
+                            isPlaying = false
+                            if (errText.contains("NotAllowedError", ignoreCase = true) || errText.contains("user didn't interact", ignoreCase = true)) {
+                                audioUnlockRequired = true
+                                playbackError = "Tap to Start Listening"
+                            } else {
+                                playbackError = errText.ifBlank { "Playback blocked" }
+                            }
+                        },
+                    )
+                }
             } else if (!remote.isPlaying && isPlaying) {
                 if (usingEmbedFallback) sendEmbedCommand("pauseVideo") else audioPlayer.pause()
                 isPlaying = false
@@ -1759,6 +1809,8 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                             activeTrackTitle = activeTrack?.title,
                                             activeTrackArtist = activeTrack?.subtitle,
                                             hasActiveTrack = activeTrack != null,
+                                            audioUnlockRequired = audioUnlockRequired,
+                                            playbackErrorMessage = playbackError,
                                             bottomInsetDp = bottomInset,
                                             onBack = { currentRoute = WebRoute.Home },
                                             onCheckConfig = { togetherClient.checkConfig() },
@@ -1781,6 +1833,32 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                             },
                                             onLeaveSession = { togetherClient.leaveSession() },
                                             onEndSession = { togetherClient.endSession() },
+                                            onGrantCoHost = { pid -> togetherClient.setParticipantRole(pid, "co_host") },
+                                            onRevokeCoHost = { pid -> togetherClient.setParticipantRole(pid, "listener") },
+                                            onRemoveParticipant = { pid -> togetherClient.removeParticipant(pid) },
+                                            onUnlockAudio = {
+                                                val track = activeTrack
+                                                if (usingEmbedFallback) {
+                                                    sendEmbedCommand("playVideo")
+                                                    isPlaying = true
+                                                    audioUnlockRequired = false
+                                                    playbackError = null
+                                                } else if (audioPlayer.src.isNotBlank()) {
+                                                    audioPlayer.play().then(
+                                                        onFulfilled = {
+                                                            isPlaying = true
+                                                            audioUnlockRequired = false
+                                                            playbackError = null
+                                                            togetherClient.refreshStateNow()
+                                                        },
+                                                        onRejected = { err ->
+                                                            playbackError = err?.toString() ?: "Audio unlock failed"
+                                                        },
+                                                    )
+                                                } else if (track != null) {
+                                                    playTrack(track, broadcastToSession = false)
+                                                }
+                                            },
                                             onDismissEnded = { togetherClient.leaveSession() },
                                             onClearError = { togetherClient.clearError() },
                                         )

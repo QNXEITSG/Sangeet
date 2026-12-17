@@ -37,7 +37,7 @@ const CLIENTS = [
   },
 ];
 
-const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB keeps every Vercel response well under 4.5 MB
+const CHUNK_BYTES = 1024 * 1024; // 1 MB keeps every Vercel response under 4.5 MB and avoids googlevideo >1 MB 403
 const streamUrlCache = new Map();
 
 async function fetchVisitorData() {

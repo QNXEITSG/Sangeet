@@ -14,6 +14,7 @@ import kotlin.js.json
 enum class TogetherRole {
     None,
     Host,
+    CoHost,
     Listener,
 }
 
@@ -56,7 +57,10 @@ data class TogetherUiState(
     val backendConfigured: Boolean? = null,
     val backendNotice: String? = null,
     val isBusy: Boolean = false,
-)
+) {
+    val canControlPlayback: Boolean
+        get() = role == TogetherRole.Host || role == TogetherRole.CoHost
+}
 
 class V2026ListenTogetherClient(
     private val scope: CoroutineScope,
@@ -288,42 +292,137 @@ class V2026ListenTogetherClient(
         action: String = "sync",
     ) {
         val current = uiState.session ?: return
-        val token = hostToken ?: return
-        if (uiState.role != TogetherRole.Host || current.status != "active") return
+        if (!uiState.canControlPlayback || current.status != "active") return
+        val hToken = hostToken
+        val gToken = guestToken
+        if (uiState.role == TogetherRole.Host && hToken.isNullOrBlank()) return
+        if (uiState.role == TogetherRole.CoHost && (gToken.isNullOrBlank() || participantId.isBlank())) return
 
         scope.launch {
             try {
-                val body = JSON.stringify(
-                    json(
-                        "code" to current.code,
-                        "hostToken" to token,
-                        "trackId" to trackId,
-                        "trackTitle" to trackTitle,
-                        "trackArtist" to trackArtist,
-                        "trackThumbnailUrl" to trackThumbnailUrl,
-                        "isPlaying" to isPlaying,
-                        "positionMs" to positionMs.toDouble(),
-                        "action" to action,
-                    ),
+                val payload = json(
+                    "code" to current.code,
+                    "trackId" to trackId,
+                    "trackTitle" to trackTitle,
+                    "trackArtist" to trackArtist,
+                    "trackThumbnailUrl" to trackThumbnailUrl,
+                    "isPlaying" to isPlaying,
+                    "positionMs" to positionMs.toDouble(),
+                    "action" to action,
                 )
+                if (uiState.role == TogetherRole.Host) {
+                    payload["hostToken"] = hToken
+                } else {
+                    payload["participantId"] = participantId
+                    payload["guestToken"] = gToken
+                }
                 val res = window.fetch(
                     "/api/together/sync",
                     RequestInit(
                         method = "POST",
                         headers = json("Content-Type" to "application/json"),
-                        body = body,
+                        body = JSON.stringify(payload),
                     ),
                 ).await()
+                val rawText = res.text().await()
+                val parsed = JSON.parse<dynamic>(rawText)
                 if (res.ok) {
-                    val parsed = JSON.parse<dynamic>(res.text().await())
                     val updated = parseSession(parsed.session)
                     if (updated.seq >= lastAppliedSeq) {
                         lastAppliedSeq = updated.seq
                         uiState = uiState.copy(session = updated)
                     }
+                } else if (res.status.toInt() == 403 && uiState.role == TogetherRole.CoHost) {
+                    val err = (parsed.error as? String) ?: "Playback control was revoked by the host."
+                    uiState = uiState.copy(
+                        role = TogetherRole.Listener,
+                        errorMessage = err,
+                        statusBanner = "Your Co-Host playback control was revoked.",
+                    )
                 }
             } catch (_: Throwable) {
                 // Non-fatal: next sync or state fetch reconciles
+            }
+        }
+    }
+
+    fun setParticipantRole(targetParticipantId: String, nextRole: String) {
+        val current = uiState.session ?: return
+        val hToken = hostToken ?: return
+        if (uiState.role != TogetherRole.Host || current.status != "active") return
+
+        scope.launch {
+            try {
+                val res = window.fetch(
+                    "/api/together/permission",
+                    RequestInit(
+                        method = "POST",
+                        headers = json("Content-Type" to "application/json"),
+                        body = JSON.stringify(
+                            json(
+                                "code" to current.code,
+                                "hostToken" to hToken,
+                                "participantId" to targetParticipantId,
+                                "role" to nextRole,
+                            ),
+                        ),
+                    ),
+                ).await()
+                val parsed = JSON.parse<dynamic>(res.text().await())
+                if (res.ok) {
+                    val updatedList = parseParticipants(parsed.participants)
+                    uiState = uiState.copy(
+                        participants = updatedList,
+                        statusBanner = if (nextRole == "co_host") {
+                            "Granted Co-Host playback control."
+                        } else {
+                            "Revoked Co-Host playback control."
+                        },
+                    )
+                } else {
+                    uiState = uiState.copy(errorMessage = (parsed.error as? String) ?: "Could not update permission.")
+                }
+            } catch (t: Throwable) {
+                uiState = uiState.copy(errorMessage = t.message ?: "Failed to update permission.")
+            }
+        }
+    }
+
+    fun removeParticipant(targetParticipantId: String) {
+        val current = uiState.session ?: return
+        val hToken = hostToken ?: return
+        if (uiState.role != TogetherRole.Host || current.status != "active") return
+
+        scope.launch {
+            try {
+                val res = window.fetch(
+                    "/api/together/permission",
+                    RequestInit(
+                        method = "POST",
+                        headers = json("Content-Type" to "application/json"),
+                        body = JSON.stringify(
+                            json(
+                                "code" to current.code,
+                                "hostToken" to hToken,
+                                "participantId" to targetParticipantId,
+                                "action" to "remove",
+                            ),
+                        ),
+                    ),
+                ).await()
+                val parsed = JSON.parse<dynamic>(res.text().await())
+                if (res.ok) {
+                    val updatedList = parseParticipants(parsed.participants)
+                    uiState = uiState.copy(
+                        participants = updatedList,
+                        presenceCount = maxOf(1, updatedList.size + 1),
+                        statusBanner = "Removed participant from session.",
+                    )
+                } else {
+                    uiState = uiState.copy(errorMessage = (parsed.error as? String) ?: "Could not remove participant.")
+                }
+            } catch (t: Throwable) {
+                uiState = uiState.copy(errorMessage = t.message ?: "Failed to remove participant.")
             }
         }
     }
@@ -401,7 +500,7 @@ class V2026ListenTogetherClient(
     fun refreshStateNow() {
         val code = uiState.session?.code ?: return
         scope.launch {
-            fetchLatestState(code, applyRemote = uiState.role == TogetherRole.Listener)
+            fetchLatestState(code, applyRemote = uiState.role != TogetherRole.Host)
         }
     }
 
@@ -422,9 +521,17 @@ class V2026ListenTogetherClient(
                 )
                 return
             }
+            var nextRole = uiState.role
+            if (uiState.role != TogetherRole.Host && participantId.isNotBlank()) {
+                val me = participants.firstOrNull { it.participantId == participantId }
+                if (me != null) {
+                    nextRole = if (me.role == "co_host") TogetherRole.CoHost else TogetherRole.Listener
+                }
+            }
             val isNewer = session.seq > lastAppliedSeq
             if (isNewer) lastAppliedSeq = session.seq
             uiState = uiState.copy(
+                role = nextRole,
                 session = session,
                 participants = participants,
                 presenceCount = maxOf(uiState.presenceCount, participants.size + 1),
@@ -496,9 +603,51 @@ class V2026ListenTogetherClient(
                                 if (updated.seq > lastAppliedSeq) {
                                     lastAppliedSeq = updated.seq
                                     uiState = uiState.copy(session = updated)
-                                    if (uiState.role == TogetherRole.Listener) {
+                                    val actorId = bPayload?.actorId as? String
+                                    if (uiState.role != TogetherRole.Host && actorId != participantId) {
                                         onRemoteSync(updated)
                                     }
+                                }
+                            }
+                            "role_updated" -> {
+                                val targetId = bPayload?.participantId as? String
+                                val newRoleStr = (bPayload?.role as? String) ?: "listener"
+                                val updatedList = parseParticipants(bPayload?.participants)
+                                var nextRole = uiState.role
+                                var nextBanner = uiState.statusBanner
+                                if (uiState.role != TogetherRole.Host && targetId == participantId) {
+                                    nextRole = if (newRoleStr == "co_host") TogetherRole.CoHost else TogetherRole.Listener
+                                    nextBanner = if (newRoleStr == "co_host") {
+                                        "Host granted you Co-Host playback control."
+                                    } else {
+                                        "Host revoked your Co-Host playback control."
+                                    }
+                                }
+                                uiState = uiState.copy(
+                                    role = nextRole,
+                                    participants = if (updatedList.isNotEmpty()) updatedList else uiState.participants,
+                                    statusBanner = nextBanner,
+                                )
+                            }
+                            "participant_removed" -> {
+                                val targetId = bPayload?.participantId as? String
+                                if (uiState.role != TogetherRole.Host && targetId == participantId) {
+                                    closeRealtime(intentional = true)
+                                    hostToken = null
+                                    guestToken = null
+                                    participantId = ""
+                                    lastAppliedSeq = 0L
+                                    uiState = TogetherUiState(
+                                        backendConfigured = uiState.backendConfigured,
+                                        backendNotice = uiState.backendNotice,
+                                        errorMessage = "You were removed from the session by the host.",
+                                    )
+                                } else {
+                                    val updatedList = parseParticipants(bPayload?.participants)
+                                    uiState = uiState.copy(
+                                        participants = updatedList,
+                                        presenceCount = maxOf(1, updatedList.size + 1),
+                                    )
                                 }
                             }
                             "session_ended" -> {
@@ -548,7 +697,7 @@ class V2026ListenTogetherClient(
         reconnectTimerId = window.setTimeout({
             if (uiState.session?.status == "active" && !intentionalClose) {
                 scope.launch {
-                    fetchLatestState(code, applyRemote = uiState.role == TogetherRole.Listener)
+                    fetchLatestState(code, applyRemote = uiState.role != TogetherRole.Host)
                 }
                 connectRealtime(code, displayName, roleName)
             }

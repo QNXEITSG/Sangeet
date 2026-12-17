@@ -13,6 +13,7 @@ import togetherStateHandler from "../api/together/state.js";
 import togetherSyncHandler from "../api/together/sync.js";
 import togetherLeaveHandler from "../api/together/leave.js";
 import togetherEndHandler from "../api/together/end.js";
+import togetherPermissionHandler from "../api/together/permission.js";
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -113,6 +114,7 @@ const server = http.createServer(async (req, res) => {
       if (urlObj.pathname === "/api/together/sync") return await togetherSyncHandler(req, wrapped);
       if (urlObj.pathname === "/api/together/leave") return await togetherLeaveHandler(req, wrapped);
       if (urlObj.pathname === "/api/together/end") return await togetherEndHandler(req, wrapped);
+      if (urlObj.pathname === "/api/together/permission") return await togetherPermissionHandler(req, wrapped);
     }
 
     const rel = urlObj.pathname === "/" ? "index.html" : urlObj.pathname.replace(/^\/+/, "");
