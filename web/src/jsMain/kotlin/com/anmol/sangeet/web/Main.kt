@@ -112,6 +112,7 @@ import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.anmol.sangeet.web.home.Sangeet2026HomeScreen
 import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
 import com.anmol.sangeet.web.theme.Sangeet2026StyleGuideScreen
 import com.anmol.sangeet.web.theme.Sangeet2026ThemeProvider
@@ -164,14 +165,14 @@ private enum class WebRoute(val label: String) {
     Developers("Developers"),
 }
 
-private data class WebMediaItem(
+internal data class WebMediaItem(
     val id: String,
     val title: String,
     val subtitle: String,
     val thumbnailUrl: String? = null,
 )
 
-private sealed interface WebFeedState {
+internal sealed interface WebFeedState {
     data object Loading : WebFeedState
     data class Loaded(val items: List<WebMediaItem>) : WebFeedState
     data class Empty(val message: String) : WebFeedState
@@ -440,7 +441,7 @@ private fun fallbackGradientFor(seed: String): List<Color> {
 }
 
 @Composable
-private fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
+internal fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(20.dp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -458,7 +459,7 @@ private fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modi
 }
 
 @Composable
-private fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
+internal fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(19.dp)) {
         val r = size.minDimension * 0.32f
         val c = Offset(size.width * 0.42f, size.height * 0.42f)
@@ -468,7 +469,7 @@ private fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Mo
 }
 
 @Composable
-private fun PlayVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
+internal fun PlayVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -608,7 +609,7 @@ private fun VerifiedBadgeIcon(sizeDp: Dp = 13.dp) {
 }
 
 @Composable
-private fun ArrowRightIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
+internal fun ArrowRightIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         drawLine(color, Offset(w * 0.14f, h * 0.50f), Offset(w * 0.84f, h * 0.50f), 1.8.dp.toPx(), StrokeCap.Round)
@@ -699,7 +700,7 @@ private fun WebCrystalButton(
 }
 
 @Composable
-private fun SafeWebArt(
+internal fun SafeWebArt(
     title: String,
     thumbnailUrl: String?,
     bitmapCache: MutableMap<String, ImageBitmap?>,
@@ -1169,12 +1170,14 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            // Module U2: Winter ProfileHeader + Search + Bell
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                            val useA4HomeHeader = v2026Enabled && currentRoute == WebRoute.Home
+                            if (!useA4HomeHeader) {
+                                // Module U2: Winter ProfileHeader + Search + Bell
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                 val user = currentUser
                                 val activeAvatarUrl = customAvatarUrl ?: user?.picture
                                 val initials = (user?.name ?: "G").take(1).uppercase()
@@ -1271,6 +1274,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                     }
                                 }
                             }
+                            }
 
                             if (showProfileDialog) {
                                 val activeAvatar = customAvatarUrl ?: currentUser?.picture
@@ -1337,7 +1341,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 }
                             }
 
-                            if (!isCompact || showSearchBar || currentRoute == WebRoute.Search) {
+                            if (!useA4HomeHeader && (!isCompact || showSearchBar || currentRoute == WebRoute.Search)) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1382,6 +1386,55 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
 
                             when (currentRoute) {
                                 WebRoute.Home -> {
+                                    if (v2026Enabled) {
+                                        Sangeet2026HomeScreen(
+                                            isCompact = isCompact,
+                                            userName = currentUser?.name,
+                                            avatarUrl = customAvatarUrl ?: currentUser?.picture,
+                                            hasUnreadBell = hasUnreadBell,
+                                            searchQuery = searchQuery,
+                                            feedState = feedState,
+                                            moodChips = HOME_MOOD_CHIPS,
+                                            selectedMoodQuery = selectedMoodQuery,
+                                            recentItems = recentItems,
+                                            bitmapCache = bitmapCache,
+                                            onAvatarClick = { showProfileDialog = true },
+                                            onListenTogetherClick = { currentRoute = WebRoute.Jam },
+                                            onBellClick = {
+                                                showNotifications = !showNotifications
+                                                hasUnreadBell = false
+                                            },
+                                            onSearchQueryChange = {
+                                                searchQuery = it
+                                                if (it.isNotBlank()) currentRoute = WebRoute.Search
+                                            },
+                                            onClearSearch = { searchQuery = "" },
+                                            onRetryFeed = { refreshEpoch += 1 },
+                                            onOpenSearch = { currentRoute = WebRoute.Search },
+                                            onSelectMood = { selectedMoodQuery = it },
+                                            onPlayTrack = { item, list -> playTrack(item, list) },
+                                            footerContent = {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    HorizontalDivider(color = p.borderEnd)
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text("Made with", color = p.textSecondary, fontSize = 12.sp)
+                                                        HeartVectorIcon(filled = true, color = p.accentAccessible, sizeDp = 12.dp)
+                                                        Text("by ${WebCredits.BRAND_NAME}", color = p.textSecondary, fontSize = 12.sp)
+                                                    }
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                        Text("GitHub (${WebCredits.DEV_GITHUB_HANDLE})", color = p.highlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_GITHUB_URL) })
+                                                        Text("IG (@${WebCredits.DEV_IG_HANDLE})", color = p.highlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_IG_URL) })
+                                                        Text("Developers", color = p.accentAccessible, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { currentRoute = WebRoute.Developers })
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    } else {
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1552,6 +1605,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                                 Text("Developers", color = p.accentAccessible, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { currentRoute = WebRoute.Developers })
                                             }
                                         }
+                                    }
                                     }
                                 }
 
