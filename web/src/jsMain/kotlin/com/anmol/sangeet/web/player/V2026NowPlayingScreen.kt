@@ -97,6 +97,7 @@ internal fun V2026NowPlayingScreen(
     onNext: () -> Unit,
     onSeekToSec: (Double) -> Unit,
     onToggleLyrics: () -> Unit,
+    onRetryLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalSangeet2026Tokens.current
@@ -180,6 +181,7 @@ internal fun V2026NowPlayingScreen(
                 lyricsState = lyricsState,
                 currentTimeSec = currentTimeSec,
                 onSeekToSec = onSeekToSec,
+                onRetryLyrics = onRetryLyrics,
             )
 
             Spacer(modifier = Modifier.height(s.sm))
@@ -588,6 +590,7 @@ private fun V2026LyricsSection(
     lyricsState: WebLyricsState,
     currentTimeSec: Double,
     onSeekToSec: (Double) -> Unit,
+    onRetryLyrics: () -> Unit,
 ) {
     val tokens = LocalSangeet2026Tokens.current
     val c = tokens.colors
@@ -625,11 +628,47 @@ private fun V2026LyricsSection(
                     color = c.brandAccessible,
                 )
 
-                lyricsState.lines.isEmpty() -> Text(
-                    text = "Lyrics not available for this track",
-                    style = t.body,
-                    color = c.textSecondary,
-                )
+                !lyricsState.errorMessage.isNullOrBlank() -> Column(
+                    verticalArrangement = Arrangement.spacedBy(s.xs),
+                ) {
+                    Text(
+                        text = lyricsState.errorMessage,
+                        style = t.body,
+                        color = c.error,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(sh.pill))
+                            .background(c.brandAccessible)
+                            .clickable(onClick = onRetryLyrics)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Retry Lyrics", style = t.label, color = c.onBrandAccessible)
+                    }
+                }
+
+                lyricsState.lines.isEmpty() -> Column(
+                    verticalArrangement = Arrangement.spacedBy(s.xs),
+                ) {
+                    Text(
+                        text = "Lyrics not available for this track",
+                        style = t.body,
+                        color = c.textSecondary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(sh.pill))
+                            .background(c.chipLavender)
+                            .clickable(onClick = onRetryLyrics)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Retry", style = t.caption, color = c.textPrimary)
+                    }
+                }
 
                 else -> {
                     val activeLyricIdx = if (lyricsState.isSynced) {

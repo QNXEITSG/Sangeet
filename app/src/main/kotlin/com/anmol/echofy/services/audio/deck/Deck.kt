@@ -120,7 +120,7 @@ class AdapterDeck(
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            val error = PlaybackErrorClassifier.classify(t, isNetworkConnected(), fromResolver = false)
+            val error = PlaybackErrorClassifier.classify(throwable = t, isNetworkConnected = isNetworkConnected(), fromResolver = false)
             updateState(DeckState.ERROR)
             _events.tryEmit(DeckEvent.Error(id, track, error))
             Result.failure(t)
@@ -232,7 +232,7 @@ class FakeDeck(
 
         if (failNextLoad) {
             failNextLoad = false
-            val err = PlaybackError.DecodeFailed(track.id)
+            val err = PlaybackError(kind = com.anmol.echofy.services.audio.PlaybackErrorKind.DECODE_FAILED, message = "FakeDeck simulated load failure for ${track.id}")
             _state.value = DeckState.ERROR
             _events.tryEmit(DeckEvent.StateChanged(id, DeckState.ERROR, track))
             _events.tryEmit(DeckEvent.Error(id, track, err))

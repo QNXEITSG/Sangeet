@@ -81,6 +81,7 @@ import com.anmol.sangeet.web.together.TogetherRole
 import com.anmol.sangeet.web.together.TogetherSessionState
 import com.anmol.sangeet.web.together.V2026ListenTogetherClient
 import com.anmol.sangeet.web.together.V2026ListenTogetherScreen
+import com.anmol.sangeet.web.profile.V2026ProfileScreen
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -203,11 +204,12 @@ internal data class WebLyricsState(
     val isInstrumental: Boolean = false,
     val source: String = "",
     val isLoading: Boolean = false,
+    val errorMessage: String? = null,
 )
 
 private fun parseLrcToWebLines(syncedLrc: String?, plainText: String?, source: String): WebLyricsState {
     if (!syncedLrc.isNullOrBlank()) {
-        val regex = Regex("""^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?](.*)$""")
+        val regex = Regex("""^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)$""")
         val parsed = syncedLrc.lines().mapNotNull { raw ->
             val m = regex.matchEntire(raw.trim()) ?: return@mapNotNull null
             val min = m.groupValues[1].toDoubleOrNull() ?: 0.0
@@ -233,7 +235,7 @@ private fun parseLrcToWebLines(syncedLrc: String?, plainText: String?, source: S
 
 private suspend fun fetchLyricsFromApi(title: String, artist: String): WebLyricsState = runCatching {
     val resp = window.fetch("/api/lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}").await()
-    if (!resp.ok) return WebLyricsState()
+    if (!resp.ok) return WebLyricsState(errorMessage = "Could not load lyrics (HTTP ${resp.status})")
     val parsed = JSON.parse<dynamic>(resp.text().await())
     val synced = parsed.syncedLyrics as? String
     val plain = parsed.plainLyrics as? String
@@ -244,7 +246,7 @@ private suspend fun fetchLyricsFromApi(title: String, artist: String): WebLyrics
     } else {
         parseLrcToWebLines(synced, plain, source)
     }
-}.getOrElse { WebLyricsState() }
+}.getOrElse { WebLyricsState(errorMessage = "Could not load lyrics. Check your connection and retry.") }
 
 private data class WebUser(
     val name: String,
@@ -971,6 +973,21 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
 
         fun seekBySec(deltaSec: Double) = seekToSec(currentTimeSec + deltaSec)
 
+        fun retryLyrics() {
+            val item = activeTrack ?: return
+            lyricsCache.remove(item.id)
+            lyricsState = WebLyricsState(isLoading = true)
+            scope.launch {
+                val fetched = fetchLyricsFromApi(item.title, item.subtitle)
+                if (fetched.errorMessage == null && (fetched.lines.isNotEmpty() || fetched.isInstrumental)) {
+                    lyricsCache[item.id] = fetched
+                }
+                if (activeTrack?.id == item.id) {
+                    lyricsState = fetched
+                }
+            }
+        }
+
         fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null, broadcastToSession: Boolean = true) {
             if (sourceList != null && sourceList.isNotEmpty()) queue = sourceList
             activeTrack = item
@@ -995,7 +1012,9 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                 lyricsState = WebLyricsState(isLoading = true)
                 scope.launch {
                     val fetched = fetchLyricsFromApi(item.title, item.subtitle)
-                    lyricsCache[item.id] = fetched
+                    if (fetched.errorMessage == null && (fetched.lines.isNotEmpty() || fetched.isInstrumental)) {
+                        lyricsCache[item.id] = fetched
+                    }
                     if (activeTrack?.id == item.id) {
                         lyricsState = fetched
                     }
@@ -1328,7 +1347,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            val useA4HomeHeader = v2026Enabled && currentRoute == WebRoute.Home
+                            val useA4HomeHeader = v2026Enabled && (currentRoute == WebRoute.Home || showProfileDialog)
                             if (!useA4HomeHeader) {
                                 // Module U2: Winter ProfileHeader + Search + Bell
                                 Row(
@@ -1434,7 +1453,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                             }
                             }
 
-                            if (showProfileDialog) {
+                            if (showProfileDialog && !v2026Enabled) {
                                 val activeAvatar = customAvatarUrl ?: currentUser?.picture
                                 WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1542,7 +1561,53 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 }
                             }
 
-                            when (currentRoute) {
+                            if (v2026Enabled && showProfileDialog) {
+                                val bottomInset = if (activeTrack != null) 180 else 104
+                                V2026ProfileScreen(
+                                    userName = currentUser?.name,
+                                    userEmail = currentUser?.email,
+                                    avatarUrl = customAvatarUrl ?: currentUser?.picture,
+                                    hasCustomAvatar = customAvatarUrl != null,
+                                    isGuest = isGuest,
+                                    authStatusMessage = authStatusMessage,
+                                    bitmapCache = bitmapCache,
+                                    bottomInsetDp = bottomInset,
+                                    onSignInGoogle = { startGoogleOAuth() },
+                                    onContinueAsGuest = {
+                                        isGuest = true
+                                        localStorage.setItem(GUEST_STORAGE_KEY, "true")
+                                    },
+                                    onSignOut = {
+                                        currentUser = null
+                                        localStorage.removeItem(USER_STORAGE_KEY)
+                                        isGuest = false
+                                        localStorage.removeItem(GUEST_STORAGE_KEY)
+                                    },
+                                    onUploadAvatar = {
+                                        pickAvatarImage { dataUrl ->
+                                            customAvatarUrl = dataUrl
+                                            localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl)
+                                        }
+                                    },
+                                    onResetAvatar = {
+                                        customAvatarUrl = null
+                                        localStorage.removeItem(AVATAR_STORAGE_KEY)
+                                    },
+                                    onOpenDevelopers = {
+                                        showProfileDialog = false
+                                        currentRoute = WebRoute.Developers
+                                    },
+                                    onOpenListenTogether = {
+                                        showProfileDialog = false
+                                        currentRoute = WebRoute.Jam
+                                    },
+                                    onDismissAuthError = { authStatusMessage = null },
+                                    onBackHome = {
+                                        showProfileDialog = false
+                                        currentRoute = WebRoute.Home
+                                    },
+                                )
+                            } else when (currentRoute) {
                                 WebRoute.Home -> {
                                     if (v2026Enabled) {
                                         Sangeet2026HomeScreen(
@@ -2026,6 +2091,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         onNext = { skipRelative(+1) },
                         onSeekToSec = { target -> seekToSec(target) },
                         onToggleLyrics = { showLyricsInPlayer = !showLyricsInPlayer },
+                        onRetryLyrics = { retryLyrics() },
                     )
                 }
 
@@ -2139,6 +2205,13 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                 } else if (lyricsState.isInstrumental) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Text("Instrumental track — enjoy the music", color = p.highlight, fontSize = 14.sp)
+                                    }
+                                } else if (!lyricsState.errorMessage.isNullOrBlank()) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(lyricsState.errorMessage!!, color = p.unreadDot, fontSize = 14.sp)
+                                            OutlinedButton(onClick = { retryLyrics() }) { Text("Retry", fontSize = 12.sp) }
+                                        }
                                     }
                                 } else if (lyricsState.lines.isEmpty()) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
