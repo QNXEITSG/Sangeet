@@ -6,14 +6,7 @@ import streamHandler from "../api/stream.js";
 import audioHandler from "../api/audio.js";
 import lyricsHandler from "../api/lyrics.js";
 import callbackHandler from "../api/auth/callback.js";
-import togetherConfigHandler from "../api/together/config.js";
-import togetherCreateHandler from "../api/together/create.js";
-import togetherJoinHandler from "../api/together/join.js";
-import togetherStateHandler from "../api/together/state.js";
-import togetherSyncHandler from "../api/together/sync.js";
-import togetherLeaveHandler from "../api/together/leave.js";
-import togetherEndHandler from "../api/together/end.js";
-import togetherPermissionHandler from "../api/together/permission.js";
+import togetherActionHandler from "../api/together/[action].js";
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -107,14 +100,8 @@ const server = http.createServer(async (req, res) => {
     if (urlObj.pathname === "/api/auth/callback") return await callbackHandler(req, wrapped);
     if (urlObj.pathname.startsWith("/api/together/")) {
       req.body = await readRequestBody(req);
-      if (urlObj.pathname === "/api/together/config") return await togetherConfigHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/create") return await togetherCreateHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/join") return await togetherJoinHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/state") return await togetherStateHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/sync") return await togetherSyncHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/leave") return await togetherLeaveHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/end") return await togetherEndHandler(req, wrapped);
-      if (urlObj.pathname === "/api/together/permission") return await togetherPermissionHandler(req, wrapped);
+      req.query.action = urlObj.pathname.slice("/api/together/".length).replace(/\/+$/, "");
+      return await togetherActionHandler(req, wrapped);
     }
 
     const rel = urlObj.pathname === "/" ? "index.html" : urlObj.pathname.replace(/^\/+/, "");

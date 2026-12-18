@@ -3,7 +3,7 @@
 ## Overview
 Task A8 + A8.1 implements real-time **Listen Together** rooms on `:web` behind `?v2026=1` using:
 - **Persistence & Authorization:** Supabase PostgreSQL (`public.together_sessions`, `public.together_participants`) with Row Level Security (RLS) enabled and `anon`/`authenticated` privileges revoked.
-- **Serverless API:** Vercel Node.js ESM endpoints under `/api/together/*` (`config`, `create`, `join`, `state`, `sync`, `permission`, `leave`, `end`) using `SUPABASE_SERVICE_ROLE_KEY` strictly server-side.
+- **Serverless API:** Consolidated Vercel Node.js ESM router `api/together/[action].js` (with server-side helpers in `lib/together-supabase.js`) serving `/api/together/{config,create,join,state,sync,permission,leave,end}` using `SUPABASE_SERVICE_ROLE_KEY` strictly server-side, keeping total `api/` functions at 6 (within Vercel Hobby's 12-function limit).
 - **Realtime Transport:** Supabase Realtime WebSockets (`wss://<project>.supabase.co/realtime/v1/websocket`, Phoenix v1 protocol) for `playback_sync`, `role_updated`, `participant_removed`, `session_ended`, `participant_joined`, `participant_left`, and Presence tracking, paired with `/api/together/state` recovery on reconnect.
 
 ## A8.1 Co-Host Expansion & Migration
