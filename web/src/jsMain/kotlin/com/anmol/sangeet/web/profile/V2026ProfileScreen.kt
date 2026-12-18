@@ -1,5 +1,6 @@
 package com.anmol.sangeet.web.profile
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,15 +19,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +47,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anmol.sangeet.web.SafeWebArt
 import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
+import kotlinx.browser.document
+import kotlinx.browser.window
+import org.w3c.dom.HTMLAnchorElement
+
+private const val ANDROID_APK_DOWNLOAD_URL =
+    "https://aw431nh1z39xogaf.public.blob.vercel-storage.com/Sangeet-Android.apk?download=1"
+private const val WINDOWS_EXE_DOWNLOAD_URL =
+    "https://aw431nh1z39xogaf.public.blob.vercel-storage.com/Sangeet-Windows.exe?download=1"
+
+private fun triggerAppDownload(url: String, filename: String) {
+    try {
+        val anchor = document.createElement("a") as HTMLAnchorElement
+        anchor.href = url
+        anchor.download = filename
+        anchor.rel = "noopener"
+        anchor.style.display = "none"
+        document.body?.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+    } catch (_: Throwable) {
+        window.open(url, "_blank")
+    }
+}
 
 @Composable
 fun V2026ProfileScreen(
@@ -58,6 +93,7 @@ fun V2026ProfileScreen(
 ) {
     val tokens = LocalSangeet2026Tokens.current
     val c = tokens.colors
+    var showPlatformDialog by remember { mutableStateOf(false) }
     val t = tokens.typography
     val s = tokens.spacing
     val sh = tokens.shapes
@@ -378,7 +414,174 @@ fun V2026ProfileScreen(
                 }
             }
 
+            // Download Sangeet App card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(sh.card))
+                    .background(c.surface)
+                    .border(1.dp, c.outline, RoundedCornerShape(sh.card))
+                    .padding(s.md),
+                verticalArrangement = Arrangement.spacedBy(s.sm),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(s.sm),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(c.chipPeach),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DownloadIcon(
+                            tint = c.brandAccessible,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("Download Sangeet App", color = c.textPrimary, style = t.title)
+                        Text(
+                            "Install the native app on Android or Windows.",
+                            color = c.textSecondary,
+                            style = t.body,
+                        )
+                    }
+                }
+                Button(
+                    onClick = { showPlatformDialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.brandAccessible,
+                        contentColor = c.onBrandAccessible,
+                    ),
+                    shape = RoundedCornerShape(sh.pill),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text("Download App", style = t.label)
+                }
+            }
+
             Spacer(modifier = Modifier.height(bottomInsetDp.dp))
         }
+    }
+
+    if (showPlatformDialog) {
+        AlertDialog(
+            onDismissRequest = { showPlatformDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.textPrimary,
+            textContentColor = c.textSecondary,
+            shape = RoundedCornerShape(sh.card),
+            title = {
+                Text("Choose Your Platform", color = c.textPrimary, style = t.title)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(sh.card))
+                            .background(c.surfaceSubtle)
+                            .border(1.dp, c.outline, RoundedCornerShape(sh.card))
+                            .clickable {
+                                showPlatformDialog = false
+                                triggerAppDownload(ANDROID_APK_DOWNLOAD_URL, "Sangeet-Android.apk")
+                            }
+                            .padding(s.md),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("Android — Download APK", color = c.textPrimary, style = t.label)
+                        Text(
+                            "Install Sangeet directly on Android devices (ARM64 APK, ~48 MB).",
+                            color = c.textSecondary,
+                            style = t.body,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(sh.card))
+                            .background(c.surfaceSubtle)
+                            .border(1.dp, c.outline, RoundedCornerShape(sh.card))
+                            .clickable {
+                                showPlatformDialog = false
+                                triggerAppDownload(WINDOWS_EXE_DOWNLOAD_URL, "Sangeet-Windows.exe")
+                            }
+                            .padding(s.md),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("Windows — Download EXE", color = c.textPrimary, style = t.label)
+                        Text(
+                            "Desktop installer for Windows 10/11 64-bit (EXE, ~119 MB).",
+                            color = c.textSecondary,
+                            style = t.body,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlatformDialog = false }) {
+                    Text("Close", color = c.textSecondary, style = t.label)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DownloadIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.11f
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val cx = size.width * 0.5f
+        val topY = size.height * 0.16f
+        val tipY = size.height * 0.64f
+        val arrowWing = size.width * 0.22f
+
+        // Vertical stem
+        drawLine(
+            color = tint,
+            start = Offset(cx, topY),
+            end = Offset(cx, tipY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        // Arrowhead
+        drawLine(
+            color = tint,
+            start = Offset(cx - arrowWing, tipY - arrowWing),
+            end = Offset(cx, tipY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(cx + arrowWing, tipY - arrowWing),
+            end = Offset(cx, tipY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        // Tray
+        val leftX = size.width * 0.18f
+        val rightX = size.width * 0.82f
+        val trayTopY = size.height * 0.68f
+        val trayBottomY = size.height * 0.84f
+        drawPath(
+            path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(leftX, trayTopY)
+                lineTo(leftX, trayBottomY)
+                lineTo(rightX, trayBottomY)
+                lineTo(rightX, trayTopY)
+            },
+            color = tint,
+            style = stroke,
+        )
     }
 }
