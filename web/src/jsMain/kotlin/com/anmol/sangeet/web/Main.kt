@@ -41,7 +41,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -849,6 +851,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
         var isPlaying by remember { mutableStateOf(false) }
         var isResolvingAudio by remember { mutableStateOf(false) }
         var playbackError by remember { mutableStateOf<String?>(null) }
+        var activePlayRequestId by remember { mutableIntStateOf(0) }
         var currentTimeSec by remember { mutableDoubleStateOf(0.0) }
         var durationSec by remember { mutableDoubleStateOf(0.0) }
         var volume by remember { mutableFloatStateOf(0.85f) }
@@ -877,6 +880,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
         var currentUser by remember { mutableStateOf(loadStoredUser()) }
         var customAvatarUrl by remember { mutableStateOf(localStorage.getItem(AVATAR_STORAGE_KEY)) }
         var showProfileDialog by remember { mutableStateOf(false) }
+        var showHomeAvatarDialog by remember { mutableStateOf(false) }
         var isGuest by remember { mutableStateOf(localStorage.getItem(GUEST_STORAGE_KEY) == "true") }
         var authStatusMessage by remember { mutableStateOf<String?>(null) }
         var hasUnreadBell by remember { mutableStateOf(true) }
@@ -919,25 +923,62 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             iframe.contentWindow?.postMessage("""{"event":"command","func":"$func","args":$argsJson}""", "*")
         }
 
+        fun updateEmbedFrameLayout() {
+            val iframe = document.getElementById("sangeet-embed-player") as? HTMLIFrameElement ?: return
+            val inPrimaryPlayer = isMiniPlayerOpen || (currentRoute == WebRoute.Jam && !showProfileDialog)
+            val isWide = window.innerWidth >= 768
+            val styleText = when {
+                inPrimaryPlayer && !isWide ->
+                    "position:fixed;bottom:188px;left:50%;transform:translateX(-50%);width:min(320px,calc(100vw - 32px));height:180px;border:0;border-radius:16px;z-index:9999;box-shadow:0 12px 32px rgba(15,23,42,0.28);"
+                inPrimaryPlayer && isWide ->
+                    "position:fixed;bottom:112px;right:16px;width:280px;height:158px;border:0;border-radius:16px;z-index:9999;box-shadow:0 12px 32px rgba(15,23,42,0.28);"
+                else ->
+                    "position:fixed;bottom:184px;right:16px;width:200px;height:112px;border:0;border-radius:14px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.45);"
+            }
+            iframe.setAttribute("style", styleText)
+        }
+
+        LaunchedEffect(usingEmbedFallback, isMiniPlayerOpen, currentRoute, showProfileDialog) {
+            if (usingEmbedFallback) {
+                updateEmbedFrameLayout()
+            }
+        }
+
         fun mountEmbedFrame(embedUrl: String) {
             clearEmbedFrame()
-            val sep = if (embedUrl.contains("?")) "&" else "?"
-            val fullUrl = "${embedUrl}${sep}origin=${encodeURIComponent(window.location.origin)}"
+            var fullUrl = embedUrl
+            if (!fullUrl.contains("playsinline=")) {
+                fullUrl += (if (fullUrl.contains("?")) "&" else "?") + "playsinline=1"
+            }
+            if (!fullUrl.contains("rel=")) {
+                fullUrl += "&rel=0"
+            }
+            fullUrl += "&origin=${encodeURIComponent(window.location.origin)}"
             val iframe = document.createElement("iframe") as HTMLIFrameElement
             iframe.id = "sangeet-embed-player"
             iframe.src = fullUrl
-            iframe.setAttribute("allow", "autoplay; encrypted-media")
-            iframe.setAttribute(
-                "style",
-                "position:fixed;bottom:104px;right:16px;width:220px;height:124px;border:0;border-radius:14px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
-            )
+            iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture")
+            iframe.setAttribute("playsinline", "true")
             iframe.onload = {
                 iframe.contentWindow?.postMessage("""{"event":"listening","id":1}""", "*")
+                iframe.contentWindow?.postMessage("""{"event":"command","func":"addEventListener","args":["onStateChange"]}""", "*")
                 sendEmbedCommand("setVolume", "[${(volume * 100).toInt().coerceIn(0, 100)}]")
                 Unit
             }
             document.body?.appendChild(iframe)
             usingEmbedFallback = true
+            updateEmbedFrameLayout()
+            isPlaying = false
+            isResolvingAudio = true
+            val requestId = activePlayRequestId
+            scope.launch {
+                delay(2000L)
+                if (activePlayRequestId == requestId && usingEmbedFallback && !isPlaying) {
+                    isResolvingAudio = false
+                    audioUnlockRequired = true
+                    playbackError = "Tap the YouTube player below to start audio."
+                }
+            }
         }
 
         fun applyVolume(newVol: Float) {
@@ -990,13 +1031,16 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
 
         fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null, broadcastToSession: Boolean = true) {
             if (sourceList != null && sourceList.isNotEmpty()) queue = sourceList
+            activePlayRequestId += 1
+            val requestId = activePlayRequestId
             activeTrack = item
             playbackError = null
+            audioUnlockRequired = false
             isResolvingAudio = true
             isPlaying = false
             currentTimeSec = 0.0
             durationSec = 0.0
-            currentEmbedUrl = "https://www.youtube.com/embed/${encodeURIComponent(item.id)}?autoplay=1&enablejsapi=1"
+            currentEmbedUrl = "https://www.youtube.com/embed/${encodeURIComponent(item.id)}?autoplay=1&enablejsapi=1&playsinline=1&rel=0"
             audioPlayer.pause()
             clearEmbedFrame()
 
@@ -1028,7 +1072,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                     trackTitle = item.title,
                     trackArtist = item.subtitle,
                     trackThumbnailUrl = item.thumbnailUrl,
-                    isPlaying = true,
+                    isPlaying = false,
                     positionMs = 0L,
                     action = "track_change",
                 )
@@ -1036,15 +1080,24 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             val proxyAudioUrl = "/api/audio?id=${encodeURIComponent(item.id)}"
             audioPlayer.src = proxyAudioUrl
             audioPlayer.volume = volume.toDouble()
+            audioPlayer.load()
             audioPlayer.play().then(
                 onFulfilled = {
-                    isResolvingAudio = false
-                    isPlaying = true
+                    if (activePlayRequestId != requestId) return@then
                     audioUnlockRequired = false
+                    playbackError = null
+                    if (!audioPlayer.paused && audioPlayer.readyState >= 2) {
+                        isResolvingAudio = false
+                        isPlaying = true
+                    }
                 },
                 onRejected = { err ->
+                    if (activePlayRequestId != requestId) return@then
                     val errText = err?.toString().orEmpty()
-                    if (errText.contains("NotAllowedError", ignoreCase = true) || errText.contains("user didn't interact", ignoreCase = true)) {
+                    if (errText.contains("NotAllowedError", ignoreCase = true) ||
+                        errText.contains("user didn't interact", ignoreCase = true) ||
+                        errText.contains("not allowed", ignoreCase = true)
+                    ) {
                         isResolvingAudio = false
                         isPlaying = false
                         audioUnlockRequired = true
@@ -1054,11 +1107,10 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         scope.launch {
                             fetchStreamTarget(item.id)
                                 .onSuccess { target ->
+                                    if (activePlayRequestId != requestId) return@onSuccess
                                     currentEmbedUrl = target.embedUrl
                                     if (target.embedUrl != null) {
                                         mountEmbedFrame(target.embedUrl)
-                                        isResolvingAudio = false
-                                        isPlaying = true
                                     } else {
                                         isResolvingAudio = false
                                         isPlaying = false
@@ -1066,6 +1118,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                     }
                                 }
                                 .onFailure {
+                                    if (activePlayRequestId != requestId) return@onFailure
                                     isResolvingAudio = false
                                     isPlaying = false
                                     playbackError = "Tap Play to start"
@@ -1092,33 +1145,78 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
         }
 
         fun togglePlayPause(fallbackTrack: WebMediaItem) {
-            if (isResolvingAudio) return
-            val nextPlaying: Boolean
+            if (isResolvingAudio && playbackError == null && !audioUnlockRequired) return
             if (usingEmbedFallback) {
+                val nextPlaying = !isPlaying
                 if (isPlaying) {
                     sendEmbedCommand("pauseVideo")
                     isPlaying = false
-                    nextPlaying = false
+                    isResolvingAudio = false
                 } else {
+                    isResolvingAudio = true
+                    playbackError = null
                     sendEmbedCommand("playVideo")
-                    isPlaying = true
-                    nextPlaying = true
+                }
+                if (togetherClient.uiState.canControlPlayback) {
+                    togetherClient.syncPlayback(
+                        trackId = activeTrack?.id ?: fallbackTrack.id,
+                        trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                        trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                        trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                        isPlaying = nextPlaying,
+                        positionMs = (currentTimeSec * 1000.0).toLong(),
+                        action = if (nextPlaying) "play" else "pause",
+                    )
                 }
             } else if (isPlaying) {
                 audioPlayer.pause()
                 isPlaying = false
-                nextPlaying = false
+                isResolvingAudio = false
+                if (togetherClient.uiState.canControlPlayback) {
+                    togetherClient.syncPlayback(
+                        trackId = activeTrack?.id ?: fallbackTrack.id,
+                        trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                        trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                        trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                        isPlaying = false,
+                        positionMs = (currentTimeSec * 1000.0).toLong(),
+                        action = "pause",
+                    )
+                }
             } else if (audioPlayer.src.isNotBlank()) {
+                val requestId = activePlayRequestId
+                isResolvingAudio = true
+                playbackError = null
                 audioPlayer.play().then(
                     onFulfilled = {
-                        isPlaying = true
+                        if (activePlayRequestId != requestId) return@then
                         audioUnlockRequired = false
                         playbackError = null
+                        if (!audioPlayer.paused && audioPlayer.readyState >= 2) {
+                            isResolvingAudio = false
+                            isPlaying = true
+                        }
+                        if (togetherClient.uiState.canControlPlayback) {
+                            togetherClient.syncPlayback(
+                                trackId = activeTrack?.id ?: fallbackTrack.id,
+                                trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                                trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                                trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                                isPlaying = true,
+                                positionMs = (currentTimeSec * 1000.0).toLong(),
+                                action = "play",
+                            )
+                        }
                     },
                     onRejected = { err ->
+                        if (activePlayRequestId != requestId) return@then
                         val errText = err?.toString().orEmpty()
+                        isResolvingAudio = false
                         isPlaying = false
-                        if (errText.contains("NotAllowedError", ignoreCase = true)) {
+                        if (errText.contains("NotAllowedError", ignoreCase = true) ||
+                            errText.contains("user didn't interact", ignoreCase = true) ||
+                            errText.contains("not allowed", ignoreCase = true)
+                        ) {
                             audioUnlockRequired = true
                             playbackError = "Tap to Start Listening"
                         } else {
@@ -1126,21 +1224,8 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         }
                     },
                 )
-                nextPlaying = true
             } else {
                 playTrack(fallbackTrack)
-                return
-            }
-            if (togetherClient.uiState.canControlPlayback) {
-                togetherClient.syncPlayback(
-                    trackId = activeTrack?.id ?: fallbackTrack.id,
-                    trackTitle = activeTrack?.title ?: fallbackTrack.title,
-                    trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
-                    trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
-                    isPlaying = nextPlaying,
-                    positionMs = (currentTimeSec * 1000.0).toLong(),
-                    action = if (nextPlaying) "play" else "pause",
-                )
             }
         }
 
@@ -1189,16 +1274,61 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
         }
 
         DisposableEffect(audioPlayer) {
+            fun handleEmbedPlayerState(stateCode: Int) {
+                when (stateCode) {
+                    1 -> {
+                        val wasPlaying = isPlaying
+                        isResolvingAudio = false
+                        isPlaying = true
+                        audioUnlockRequired = false
+                        playbackError = null
+                        if (!wasPlaying && togetherClient.uiState.canControlPlayback && activeTrack != null) {
+                            togetherClient.syncPlayback(
+                                trackId = activeTrack?.id,
+                                trackTitle = activeTrack?.title,
+                                trackArtist = activeTrack?.subtitle,
+                                trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                                isPlaying = true,
+                                positionMs = (currentTimeSec * 1000.0).toLong(),
+                                action = "play",
+                            )
+                        }
+                    }
+                    2 -> {
+                        isResolvingAudio = false
+                        isPlaying = false
+                    }
+                    3 -> {
+                        isResolvingAudio = true
+                    }
+                    0 -> {
+                        isResolvingAudio = false
+                        isPlaying = false
+                        skipRelative(+1)
+                    }
+                    -1 -> {
+                        isResolvingAudio = false
+                        isPlaying = false
+                    }
+                }
+            }
             val msgListener: (org.w3c.dom.events.Event) -> Unit = { ev ->
                 runCatching {
                     val data = ev.asDynamic().data
                     val json: dynamic = if (data is String) JSON.parse<dynamic>(data) else data
-                    if (json != null && json.event == "infoDelivery" && json.info != null) {
-                        val info = json.info
-                        val ct = info.currentTime as? Double
-                        val dur = info.duration as? Double
-                        if (ct != null && ct.isFinite()) currentTimeSec = ct
-                        if (dur != null && dur.isFinite() && dur > 0.0) durationSec = dur
+                    if (json != null && usingEmbedFallback) {
+                        if (json.event == "infoDelivery" && json.info != null) {
+                            val info = json.info
+                            val ct = info.currentTime as? Double
+                            val dur = info.duration as? Double
+                            val st = (info.playerState as? Number)?.toInt()
+                            if (ct != null && ct.isFinite()) currentTimeSec = ct
+                            if (dur != null && dur.isFinite() && dur > 0.0) durationSec = dur
+                            if (st != null) handleEmbedPlayerState(st)
+                        } else if (json.event == "onStateChange") {
+                            val st = (json.info as? Number)?.toInt()
+                            if (st != null) handleEmbedPlayerState(st)
+                        }
                     }
                 }
             }
@@ -1206,23 +1336,84 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
             audioPlayer.ontimeupdate = {
                 currentTimeSec = audioPlayer.currentTime
                 if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
+                if (!usingEmbedFallback && !audioPlayer.paused && audioPlayer.currentTime > 0.0) {
+                    isResolvingAudio = false
+                    isPlaying = true
+                    audioUnlockRequired = false
+                    playbackError = null
+                }
                 Unit
             }
             audioPlayer.onloadedmetadata = {
                 if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
                 Unit
             }
-            audioPlayer.onended = { isPlaying = false; skipRelative(+1); Unit }
+            audioPlayer.ondurationchange = {
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
+                Unit
+            }
+            audioPlayer.oncanplay = {
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
+                isResolvingAudio = false
+                Unit
+            }
+            audioPlayer.onplaying = {
+                val wasPlaying = isPlaying
+                isResolvingAudio = false
+                isPlaying = true
+                audioUnlockRequired = false
+                playbackError = null
+                if (!wasPlaying && togetherClient.uiState.canControlPlayback && activeTrack != null) {
+                    togetherClient.syncPlayback(
+                        trackId = activeTrack?.id,
+                        trackTitle = activeTrack?.title,
+                        trackArtist = activeTrack?.subtitle,
+                        trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                        isPlaying = true,
+                        positionMs = (currentTimeSec * 1000.0).toLong(),
+                        action = "play",
+                    )
+                }
+                Unit
+            }
+            audioPlayer.onpause = {
+                if (!usingEmbedFallback) {
+                    isPlaying = false
+                }
+                Unit
+            }
+            audioPlayer.onwaiting = {
+                if (!usingEmbedFallback && activeTrack != null) {
+                    isResolvingAudio = true
+                }
+                Unit
+            }
+            audioPlayer.onstalled = {
+                if (!usingEmbedFallback && activeTrack != null && !isPlaying) {
+                    isResolvingAudio = true
+                }
+                Unit
+            }
+            audioPlayer.onended = {
+                isResolvingAudio = false
+                isPlaying = false
+                skipRelative(+1)
+                Unit
+            }
             audioPlayer.onerror = { _, _, _, _, _ ->
+                isPlaying = false
+                val errCode = audioPlayer.error?.code?.toInt()
                 val fallback = currentEmbedUrl
                 if (fallback != null && !usingEmbedFallback) {
                     mountEmbedFrame(fallback)
-                    isResolvingAudio = false
-                    isPlaying = true
                 } else {
                     isResolvingAudio = false
-                    isPlaying = false
-                    playbackError = "Stream unavailable"
+                    playbackError = when (errCode) {
+                        2 -> "Network error loading audio"
+                        3 -> "Audio decode error"
+                        4 -> "Audio stream unavailable"
+                        else -> "Stream unavailable"
+                    }
                 }
                 Unit
             }
@@ -1567,7 +1758,6 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                     userName = currentUser?.name,
                                     userEmail = currentUser?.email,
                                     avatarUrl = customAvatarUrl ?: currentUser?.picture,
-                                    hasCustomAvatar = customAvatarUrl != null,
                                     isGuest = isGuest,
                                     authStatusMessage = authStatusMessage,
                                     bitmapCache = bitmapCache,
@@ -1582,16 +1772,6 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                         localStorage.removeItem(USER_STORAGE_KEY)
                                         isGuest = false
                                         localStorage.removeItem(GUEST_STORAGE_KEY)
-                                    },
-                                    onUploadAvatar = {
-                                        pickAvatarImage { dataUrl ->
-                                            customAvatarUrl = dataUrl
-                                            localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl)
-                                        }
-                                    },
-                                    onResetAvatar = {
-                                        customAvatarUrl = null
-                                        localStorage.removeItem(AVATAR_STORAGE_KEY)
                                     },
                                     onOpenDevelopers = {
                                         showProfileDialog = false
@@ -1621,7 +1801,7 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                             selectedMoodQuery = selectedMoodQuery,
                                             recentItems = recentItems,
                                             bitmapCache = bitmapCache,
-                                            onAvatarClick = { showProfileDialog = true },
+                                            onAvatarClick = { showHomeAvatarDialog = true },
                                             onListenTogetherClick = { currentRoute = WebRoute.Jam },
                                             onBellClick = {
                                                 showNotifications = !showNotifications
@@ -1657,6 +1837,110 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                             },
                                             modifier = Modifier.weight(1f),
                                         )
+                                        if (showHomeAvatarDialog) {
+                                            val tokens = com.anmol.sangeet.web.theme.LocalSangeet2026Tokens.current
+                                            val tc = tokens.colors
+                                            val tt = tokens.typography
+                                            val ts = tokens.spacing
+                                            val tsh = tokens.shapes
+                                            val activeAvatarUrl = customAvatarUrl ?: currentUser?.picture
+                                            val displayInitial = (currentUser?.name?.trim()?.take(1) ?: "S").uppercase()
+                                            AlertDialog(
+                                                onDismissRequest = { showHomeAvatarDialog = false },
+                                                containerColor = tc.surface,
+                                                titleContentColor = tc.textPrimary,
+                                                textContentColor = tc.textSecondary,
+                                                shape = RoundedCornerShape(tsh.card),
+                                                title = {
+                                                    Text("Profile Picture", color = tc.textPrimary, style = tt.title)
+                                                },
+                                                text = {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(ts.sm)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(ts.sm),
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(52.dp)
+                                                                    .clip(RoundedCornerShape(14.dp))
+                                                                    .background(tc.surfaceSubtle)
+                                                                    .border(1.dp, tc.outline, RoundedCornerShape(14.dp)),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                if (activeAvatarUrl != null) {
+                                                                    SafeWebArt(
+                                                                        title = displayInitial,
+                                                                        thumbnailUrl = activeAvatarUrl,
+                                                                        bitmapCache = bitmapCache,
+                                                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                                                    )
+                                                                } else {
+                                                                    Text(displayInitial, color = tc.textPrimary, style = tt.title)
+                                                                }
+                                                            }
+                                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                Text(
+                                                                    text = currentUser?.name ?: if (isGuest) "Guest Listener" else "Sangeet Listener",
+                                                                    color = tc.textPrimary,
+                                                                    style = tt.label,
+                                                                )
+                                                                Text(
+                                                                    text = if (activeAvatarUrl != null) "Tap below to update your photo." else "Upload an image for your Home header.",
+                                                                    color = tc.textSecondary,
+                                                                    style = tt.caption,
+                                                                )
+                                                            }
+                                                        }
+                                                        Button(
+                                                            onClick = {
+                                                                showHomeAvatarDialog = false
+                                                                pickAvatarImage { dataUrl ->
+                                                                    customAvatarUrl = dataUrl
+                                                                    localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl)
+                                                                }
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = tc.brandAccessible,
+                                                                contentColor = tc.onBrandAccessible,
+                                                            ),
+                                                            shape = RoundedCornerShape(tsh.pill),
+                                                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                                                        ) {
+                                                            Text("Change your profile picture", style = tt.label)
+                                                        }
+                                                        if (customAvatarUrl != null) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    customAvatarUrl = null
+                                                                    localStorage.removeItem(AVATAR_STORAGE_KEY)
+                                                                    showHomeAvatarDialog = false
+                                                                },
+                                                                shape = RoundedCornerShape(tsh.pill),
+                                                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                                            ) {
+                                                                Text("Reset to Default", color = tc.textPrimary, style = tt.label)
+                                                            }
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                showHomeAvatarDialog = false
+                                                                showProfileDialog = true
+                                                            },
+                                                            shape = RoundedCornerShape(tsh.pill),
+                                                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                                                        ) {
+                                                            Text("Open Profile", color = tc.textPrimary, style = tt.label)
+                                                        }
+                                                    }
+                                                },
+                                                confirmButton = {
+                                                    TextButton(onClick = { showHomeAvatarDialog = false }) {
+                                                        Text("Close", color = tc.textSecondary, style = tt.label)
+                                                    }
+                                                },
+                                            )
+                                        }
                                     } else {
                                     Column(
                                         modifier = Modifier
@@ -1875,8 +2159,9 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                             activeTrackArtist = activeTrack?.subtitle,
                                             hasActiveTrack = activeTrack != null,
                                             audioUnlockRequired = audioUnlockRequired,
+                                            usingEmbedFallback = usingEmbedFallback,
                                             playbackErrorMessage = playbackError,
-                                            bottomInsetDp = bottomInset,
+                                            bottomInsetDp = bottomInset + (if (usingEmbedFallback) 210 else 0),
                                             onBack = { currentRoute = WebRoute.Home },
                                             onCheckConfig = { togetherClient.checkConfig() },
                                             onCreateSession = {
@@ -1904,19 +2189,28 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                                             onUnlockAudio = {
                                                 val track = activeTrack
                                                 if (usingEmbedFallback) {
-                                                    sendEmbedCommand("playVideo")
-                                                    isPlaying = true
-                                                    audioUnlockRequired = false
+                                                    isResolvingAudio = true
                                                     playbackError = null
+                                                    sendEmbedCommand("playVideo")
+                                                    togetherClient.refreshStateNow()
                                                 } else if (audioPlayer.src.isNotBlank()) {
+                                                    val requestId = activePlayRequestId
+                                                    isResolvingAudio = true
                                                     audioPlayer.play().then(
                                                         onFulfilled = {
-                                                            isPlaying = true
+                                                            if (activePlayRequestId != requestId) return@then
                                                             audioUnlockRequired = false
                                                             playbackError = null
+                                                            if (!audioPlayer.paused && audioPlayer.readyState >= 2) {
+                                                                isResolvingAudio = false
+                                                                isPlaying = true
+                                                            }
                                                             togetherClient.refreshStateNow()
                                                         },
                                                         onRejected = { err ->
+                                                            if (activePlayRequestId != requestId) return@then
+                                                            isResolvingAudio = false
+                                                            isPlaying = false
                                                             playbackError = err?.toString() ?: "Audio unlock failed"
                                                         },
                                                     )
@@ -2069,6 +2363,8 @@ private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
                         trackRating = trackRating,
                         isPlaying = isPlaying,
                         isResolvingAudio = isResolvingAudio,
+                        usingEmbedFallback = usingEmbedFallback,
+                        playbackError = playbackError,
                         currentTimeSec = currentTimeSec,
                         durationSec = durationSec,
                         showLyrics = showLyricsInPlayer,

@@ -55,6 +55,7 @@ fun V2026ListenTogetherScreen(
     activeTrackArtist: String?,
     hasActiveTrack: Boolean,
     audioUnlockRequired: Boolean,
+    usingEmbedFallback: Boolean = false,
     playbackErrorMessage: String?,
     bottomInsetDp: Int,
     onBack: () -> Unit,
@@ -476,7 +477,7 @@ fun V2026ListenTogetherScreen(
                             seq = session.seq,
                         )
 
-                        if (audioUnlockRequired || (!playbackErrorMessage.isNullOrBlank() && session.isPlaying)) {
+                        if (audioUnlockRequired || (usingEmbedFallback && !session.isPlaying) || (!playbackErrorMessage.isNullOrBlank() && session.isPlaying)) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -487,7 +488,11 @@ fun V2026ListenTogetherScreen(
                                 verticalArrangement = Arrangement.spacedBy(s.xs),
                             ) {
                                 Text(
-                                    text = playbackErrorMessage ?: "Browser blocked automatic audio playback (Safari/mobile gesture policy).",
+                                    text = playbackErrorMessage ?: if (usingEmbedFallback) {
+                                        "Tap the YouTube player below to start audio."
+                                    } else {
+                                        "Browser blocked automatic audio playback (Safari/mobile gesture policy)."
+                                    },
                                     color = c.textPrimary,
                                     style = t.caption,
                                 )

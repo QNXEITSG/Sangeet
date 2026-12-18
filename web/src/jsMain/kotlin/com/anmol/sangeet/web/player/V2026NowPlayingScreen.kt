@@ -83,6 +83,8 @@ internal fun V2026NowPlayingScreen(
     trackRating: Int,
     isPlaying: Boolean,
     isResolvingAudio: Boolean,
+    usingEmbedFallback: Boolean = false,
+    playbackError: String? = null,
     currentTimeSec: Double,
     durationSec: Double,
     showLyrics: Boolean,
@@ -165,6 +167,25 @@ internal fun V2026NowPlayingScreen(
                 onSeekToSec = onSeekToSec,
             )
 
+            if (!playbackError.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(tokens.shapes.pill))
+                        .background(c.chipPeach)
+                        .border(1.dp, c.outline, RoundedCornerShape(tokens.shapes.pill))
+                        .clickable(onClick = onTogglePlayPause)
+                        .padding(horizontal = s.md, vertical = s.xs),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = playbackError,
+                        style = tokens.typography.caption,
+                        color = c.textPrimary,
+                    )
+                }
+            }
+
             V2026TransportControls(
                 trackTitle = track.title,
                 isPlaying = isPlaying,
@@ -184,7 +205,7 @@ internal fun V2026NowPlayingScreen(
                 onRetryLyrics = onRetryLyrics,
             )
 
-            Spacer(modifier = Modifier.height(s.sm))
+            Spacer(modifier = Modifier.height(if (usingEmbedFallback) 216.dp else s.sm))
         }
     }
 }

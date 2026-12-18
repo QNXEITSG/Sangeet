@@ -76,7 +76,6 @@ fun V2026ProfileScreen(
     userName: String?,
     userEmail: String?,
     avatarUrl: String?,
-    hasCustomAvatar: Boolean,
     isGuest: Boolean,
     authStatusMessage: String?,
     bitmapCache: MutableMap<String, ImageBitmap?>,
@@ -84,8 +83,6 @@ fun V2026ProfileScreen(
     onSignInGoogle: () -> Unit,
     onContinueAsGuest: () -> Unit,
     onSignOut: () -> Unit,
-    onUploadAvatar: () -> Unit,
-    onResetAvatar: () -> Unit,
     onOpenDevelopers: () -> Unit,
     onOpenListenTogether: () -> Unit,
     onDismissAuthError: () -> Unit,
@@ -327,56 +324,6 @@ fun V2026ProfileScreen(
                                 .semantics { contentDescription = "Continue as Guest" },
                         ) {
                             Text("Continue as Guest", color = c.textPrimary, style = t.label)
-                        }
-                    }
-                }
-            }
-
-            // Profile Picture card
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(sh.card))
-                    .background(c.surface)
-                    .border(1.dp, c.outline, RoundedCornerShape(sh.card))
-                    .padding(s.md),
-                verticalArrangement = Arrangement.spacedBy(s.sm),
-            ) {
-                Text("Profile Picture", color = c.textPrimary, style = t.title)
-                Text(
-                    text = if (avatarUrl.isNullOrBlank()) {
-                        "No profile picture linked yet. Upload an image to personalize your Home header."
-                    } else {
-                        "Your profile picture is shown in the Home header and navigation pill."
-                    },
-                    color = c.textSecondary,
-                    style = t.body,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                ) {
-                    Button(
-                        onClick = onUploadAvatar,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = c.chipLavender,
-                            contentColor = c.textPrimary,
-                        ),
-                        shape = RoundedCornerShape(sh.pill),
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) {
-                        Text(
-                            text = if (avatarUrl.isNullOrBlank()) "Upload Picture" else "Change Picture",
-                            style = t.label,
-                        )
-                    }
-                    if (hasCustomAvatar) {
-                        OutlinedButton(
-                            onClick = onResetAvatar,
-                            shape = RoundedCornerShape(sh.pill),
-                            modifier = Modifier.height(48.dp),
-                        ) {
-                            Text("Reset", color = c.textPrimary, style = t.label)
                         }
                     }
                 }
