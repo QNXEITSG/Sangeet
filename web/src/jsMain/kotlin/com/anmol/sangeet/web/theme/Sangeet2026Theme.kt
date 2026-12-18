@@ -14,11 +14,11 @@ val LocalSangeet2026Tokens = staticCompositionLocalOf<Sangeet2026Tokens> {
 }
 
 /**
- * Local-only feature gate for the Sangeet 2026 foundation.
+ * Feature gate for the Sangeet 2026 light-pastel experience.
  *
- * Defaults to OFF for all normal users, production builds, and existing installations.
- * Enabled only in-memory when `?v2026=1` (or `?styleguide=1`) is explicitly supplied
- * in the URL query string. Never persisted and never inferred from OAuth/user state.
+ * Defaults to ON at `/` on the canonical domain.
+ * Legacy dark experience remains accessible via `?v2026=0` or `?legacy=1`.
+ * Style guide remains accessible via `?styleguide=1`.
  */
 data class Sangeet2026GateState(
     val v2026Enabled: Boolean,
@@ -27,13 +27,14 @@ data class Sangeet2026GateState(
 
 fun readSangeet2026GateFromUrl(): Sangeet2026GateState {
     val search = window.location.search.removePrefix("?")
-    if (search.isBlank()) return Sangeet2026GateState(v2026Enabled = false, styleGuideRequested = false)
+    if (search.isBlank()) return Sangeet2026GateState(v2026Enabled = true, styleGuideRequested = false)
     val params = search.split("&").mapNotNull { pair ->
         val idx = pair.indexOf('=')
         if (idx > 0) pair.substring(0, idx) to pair.substring(idx + 1) else null
     }.toMap()
     val styleGuide = params["styleguide"] == "1"
-    val v2026 = params["v2026"] == "1" || styleGuide
+    val legacyRequested = params["v2026"] == "0" || params["legacy"] == "1"
+    val v2026 = !legacyRequested || styleGuide
     return Sangeet2026GateState(
         v2026Enabled = v2026,
         styleGuideRequested = styleGuide,
