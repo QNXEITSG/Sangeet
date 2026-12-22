@@ -10,6 +10,7 @@ const NEGATIVE_TTL_MS = 10 * 60 * 1000;
 function cleanTrackTitle(raw) {
   return String(raw || "")
     .replace(/\(From\s+["']?[^)"']+["']?\)/gi, "")
+    .replace(/\(\s*(?:feat\.|ft\.|featuring)\s+[^)]*\)/gi, "")
     .replace(/\[[^\]]*\]/g, "")
     .replace(/\((?:Official|Lyrics|Audio|Video|Full\s*Song|Slowed|Reverb|Remix|HD|4K)[^)]*\)/gi, "")
     .replace(/\s*\|\s*.*$/g, "")
@@ -19,7 +20,10 @@ function cleanTrackTitle(raw) {
 }
 
 function cleanArtistName(raw) {
-  const firstPart = String(raw || "").split("•")[0].split(",")[0].split("&")[0].split("feat.")[0];
+  const segments = String(raw || "").split("•").map((s) => s.trim()).filter(Boolean);
+  const typeLabels = new Set(["song", "video", "single", "ep", "album", "audio", "track"]);
+  const candidate = segments.find((seg) => !typeLabels.has(seg.toLowerCase())) || segments[0] || "";
+  const firstPart = candidate.split(",")[0].split("&")[0].split(/feat\./i)[0];
   const cleaned = firstPart.replace(/YouTube Music/gi, "").trim();
   if (/^\d+(\.\d+)?[KMB]?\s*views?$/i.test(cleaned) || /^\d+:\d+$/.test(cleaned)) return "";
   return cleaned;

@@ -91,7 +91,7 @@ fun EchofySettingsScreen(
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_echofy_concept),
-                            contentDescription = "Echofy Logo",
+                            contentDescription = "Sangeet Logo",
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(12.dp)
@@ -100,7 +100,7 @@ fun EchofySettingsScreen(
                     Spacer(Modifier.width(16.dp))
                     Column {
                         Text(
-                            text = "Echofy",
+                            text = "Sangeet",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Normal
                         )

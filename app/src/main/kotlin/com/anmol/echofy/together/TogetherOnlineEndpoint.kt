@@ -8,29 +8,37 @@ package com.anmol.echofy.together
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import com.anmol.echofy.constants.TogetherOnlineEndpointCacheKey
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 object TogetherOnlineEndpoint {
-    // Your secure Render URL
-    private const val HTTP_URL = "https://echofy-server.onrender.com"
+    private const val DEFAULT_HTTP_URL = "https://sangeet-app.vercel.app"
 
-    @Suppress("UNUSED_PARAMETER")
     fun baseUrlOrNull(
         dataStore: DataStore<Preferences>,
     ): String {
-        return HTTP_URL
+        val cached = runCatching {
+            runBlocking { dataStore.data.first()[TogetherOnlineEndpointCacheKey] }
+        }.getOrNull()?.trim()
+        return if (!cached.isNullOrBlank() && (cached.startsWith("http://") || cached.startsWith("https://"))) {
+            cached.trimEnd('/')
+        } else {
+            DEFAULT_HTTP_URL
+        }
     }
 
     fun onlineWebSocketUrlOrNull(
         rawWsUrl: String,
         baseUrl: String,
     ): String? {
-        // Read the exact WebSocket URL the Node server gave us (which includes the correct path!)
         val trimmed = rawWsUrl.trim()
         if (trimmed.isNotBlank() && (trimmed.startsWith("ws://") || trimmed.startsWith("wss://"))) {
             return trimmed
         }
-
-        // Safety fallback just in case
-        return "wss://echofy-server.onrender.com/v1/together/ws"
+        return baseUrl
+            .trimEnd('/')
+            .replace("https://", "wss://")
+            .replace("http://", "ws://")
     }
 }

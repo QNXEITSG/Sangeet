@@ -41,7 +41,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -51,6 +53,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -59,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,9 +75,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import com.anmol.sangeet.web.together.TogetherRole
+import com.anmol.sangeet.web.together.TogetherSessionState
+import com.anmol.sangeet.web.together.V2026ListenTogetherClient
+import com.anmol.sangeet.web.together.V2026ListenTogetherScreen
+import com.anmol.sangeet.web.profile.V2026ProfileScreen
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -109,6 +119,19 @@ import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.anmol.sangeet.web.home.Sangeet2026HomeScreen
+import com.anmol.sangeet.web.nav.V2026BottomNavigation
+import com.anmol.sangeet.web.nav.V2026NavDestination
+import com.anmol.sangeet.web.player.V2026MiniPlayer
+import com.anmol.sangeet.web.player.V2026NowPlayingScreen
+import com.anmol.sangeet.web.theme.LocalSangeet2026Tokens
+import com.anmol.sangeet.web.theme.Sangeet2026StyleGuideScreen
+import com.anmol.sangeet.web.theme.Sangeet2026ThemeProvider
+import com.anmol.sangeet.web.theme.WebActivePalette
+import com.anmol.sangeet.web.theme.readSangeet2026GateFromUrl
+import com.anmol.sangeet.web.theme.rememberLightPastelPalette
+import com.anmol.sangeet.web.theme.sangeet2026MaterialColorScheme
+import com.anmol.sangeet.web.theme.sangeet2026NavBarItemColors
 import org.jetbrains.skia.Image as SkiaImage
 import org.khronos.webgl.Int8Array
 import org.w3c.dom.Audio
@@ -153,14 +176,14 @@ private enum class WebRoute(val label: String) {
     Developers("Developers"),
 }
 
-private data class WebMediaItem(
+internal data class WebMediaItem(
     val id: String,
     val title: String,
     val subtitle: String,
     val thumbnailUrl: String? = null,
 )
 
-private sealed interface WebFeedState {
+internal sealed interface WebFeedState {
     data object Loading : WebFeedState
     data class Loaded(val items: List<WebMediaItem>) : WebFeedState
     data class Empty(val message: String) : WebFeedState
@@ -172,22 +195,23 @@ private data class StreamTarget(
     val embedUrl: String?,
 )
 
-private data class WebLyricLine(
+internal data class WebLyricLine(
     val startSec: Double,
     val text: String,
 )
 
-private data class WebLyricsState(
+internal data class WebLyricsState(
     val lines: List<WebLyricLine> = emptyList(),
     val isSynced: Boolean = false,
     val isInstrumental: Boolean = false,
     val source: String = "",
     val isLoading: Boolean = false,
+    val errorMessage: String? = null,
 )
 
 private fun parseLrcToWebLines(syncedLrc: String?, plainText: String?, source: String): WebLyricsState {
     if (!syncedLrc.isNullOrBlank()) {
-        val regex = Regex("""^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?](.*)$""")
+        val regex = Regex("""^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)$""")
         val parsed = syncedLrc.lines().mapNotNull { raw ->
             val m = regex.matchEntire(raw.trim()) ?: return@mapNotNull null
             val min = m.groupValues[1].toDoubleOrNull() ?: 0.0
@@ -213,7 +237,7 @@ private fun parseLrcToWebLines(syncedLrc: String?, plainText: String?, source: S
 
 private suspend fun fetchLyricsFromApi(title: String, artist: String): WebLyricsState = runCatching {
     val resp = window.fetch("/api/lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}").await()
-    if (!resp.ok) return WebLyricsState()
+    if (!resp.ok) return WebLyricsState(errorMessage = "Could not load lyrics (HTTP ${resp.status})")
     val parsed = JSON.parse<dynamic>(resp.text().await())
     val synced = parsed.syncedLyrics as? String
     val plain = parsed.plainLyrics as? String
@@ -224,7 +248,7 @@ private suspend fun fetchLyricsFromApi(title: String, artist: String): WebLyrics
     } else {
         parseLrcToWebLines(synced, plain, source)
     }
-}.getOrElse { WebLyricsState() }
+}.getOrElse { WebLyricsState(errorMessage = "Could not load lyrics. Check your connection and retry.") }
 
 private data class WebUser(
     val name: String,
@@ -409,7 +433,7 @@ private suspend fun fetchBitmap(url: String): ImageBitmap? = runCatching {
     SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
 }.getOrNull()
 
-private fun formatDuration(seconds: Double): String {
+internal fun formatDuration(seconds: Double): String {
     if (!seconds.isFinite() || seconds < 0.0) return "0:00"
     val total = seconds.toInt()
     val m = total / 60
@@ -429,7 +453,7 @@ private fun fallbackGradientFor(seed: String): List<Color> {
 }
 
 @Composable
-private fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
+internal fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(20.dp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -447,7 +471,7 @@ private fun BellVectorIcon(color: Color = Color.White, modifier: Modifier = Modi
 }
 
 @Composable
-private fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
+internal fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(19.dp)) {
         val r = size.minDimension * 0.32f
         val c = Offset(size.width * 0.42f, size.height * 0.42f)
@@ -457,7 +481,7 @@ private fun SearchVectorIcon(color: Color = Color.White, modifier: Modifier = Mo
 }
 
 @Composable
-private fun PlayVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
+internal fun PlayVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -471,7 +495,7 @@ private fun PlayVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
 }
 
 @Composable
-private fun PauseVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
+internal fun PauseVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val barW = w * 0.24f
@@ -481,7 +505,7 @@ private fun PauseVectorIcon(color: Color = Color.White, sizeDp: Dp = 14.dp) {
 }
 
 @Composable
-private fun PrevVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
+internal fun PrevVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         drawRect(color, topLeft = Offset(w * 0.16f, h * 0.22f), size = Size(w * 0.12f, h * 0.56f))
@@ -496,7 +520,7 @@ private fun PrevVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
 }
 
 @Composable
-private fun NextVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
+internal fun NextVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -511,7 +535,7 @@ private fun NextVectorIcon(color: Color = Color.White, sizeDp: Dp = 20.dp) {
 }
 
 @Composable
-private fun HeartVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 20.dp) {
+internal fun HeartVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 20.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
@@ -527,7 +551,7 @@ private fun HeartVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 20.dp) {
 }
 
 @Composable
-private fun StarVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 15.dp) {
+internal fun StarVectorIcon(filled: Boolean, color: Color, sizeDp: Dp = 15.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val cx = size.width / 2f; val cy = size.height / 2f
         val outer = size.minDimension * 0.46f
@@ -559,7 +583,7 @@ private fun BackChevronIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
 }
 
 @Composable
-private fun DownChevronIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
+internal fun DownChevronIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         val p = Path().apply {
@@ -582,21 +606,22 @@ private fun EqBarsIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
 }
 
 @Composable
-private fun VerifiedBadgeIcon(sizeDp: Dp = 13.dp) {
+internal fun VerifiedBadgeIcon(sizeDp: Dp = 13.dp) {
+    val p = LocalWebPalette.current
     Canvas(modifier = Modifier.size(sizeDp)) {
-        drawCircle(WebWinter.Amber, radius = size.minDimension * 0.46f)
+        drawCircle(p.accent, radius = size.minDimension * 0.46f)
         val w = size.width; val h = size.height
-        val p = Path().apply {
+        val path = Path().apply {
             moveTo(w * 0.28f, h * 0.52f)
             lineTo(w * 0.44f, h * 0.68f)
             lineTo(w * 0.74f, h * 0.34f)
         }
-        drawPath(p, Color.Black, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(path, p.onAccent, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
     }
 }
 
 @Composable
-private fun ArrowRightIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
+internal fun ArrowRightIcon(color: Color = Color.White, sizeDp: Dp = 18.dp) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val w = size.width; val h = size.height
         drawLine(color, Offset(w * 0.14f, h * 0.50f), Offset(w * 0.84f, h * 0.50f), 1.8.dp.toPx(), StrokeCap.Round)
@@ -615,11 +640,12 @@ private fun WinterGlassBox(
     shape: Shape = RoundedCornerShape(24.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val border = Brush.linearGradient(listOf(WebWinter.BorderStart, WebWinter.BorderEnd))
+    val p = LocalWebPalette.current
+    val border = Brush.linearGradient(listOf(p.borderStart, p.borderEnd))
     Box(
         modifier = modifier
             .clip(shape)
-            .background(WebWinter.GlassFill)
+            .background(p.surfaceFill)
             .border(1.dp, border, shape),
         content = content,
     )
@@ -647,6 +673,7 @@ private fun WebCrystalButton(
         0f
     }
 
+    val p = LocalWebPalette.current
     WinterGlassBox(
         modifier = Modifier
             .size(size)
@@ -670,8 +697,13 @@ private fun WebCrystalButton(
             }
             for (i in 0 until 6) {
                 rotate(rotation + i * 60f, pivot = center) {
-                    val p = Path().apply { addPath(arm, center) }
-                    drawPath(p, Color.White.copy(alpha = if (isPrimary) 0.50f else 0.30f), style = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round))
+                    val path = Path().apply { addPath(arm, center) }
+                    drawPath(
+                        path,
+                        if (p.isLight) p.crystalStroke
+                        else Color.White.copy(alpha = if (isPrimary) 0.50f else 0.30f),
+                        style = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round),
+                    )
                 }
             }
         }
@@ -680,7 +712,7 @@ private fun WebCrystalButton(
 }
 
 @Composable
-private fun SafeWebArt(
+internal fun SafeWebArt(
     title: String,
     thumbnailUrl: String?,
     bitmapCache: MutableMap<String, ImageBitmap?>,
@@ -698,10 +730,11 @@ private fun SafeWebArt(
         }
     }
 
+    val p = LocalWebPalette.current
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(fallbackGradientFor(title))),
+            .background(Brush.linearGradient(p.artFallbackGradient(title))),
         contentAlignment = Alignment.Center,
     ) {
         val img = bitmap
@@ -713,24 +746,93 @@ private fun SafeWebArt(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Text(title.take(1).uppercase(), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(title.take(1).uppercase(), color = p.artFallbackText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+private fun legacyDarkPalette(): WebActivePalette = WebActivePalette(
+    isLight = false,
+    bgBrush = WebWinter.BgBrush,
+    sidebarBg = Color(0xFF0C171C),
+    bottomNavBg = Color(0xFF0C171C),
+    accent = WebWinter.Amber,
+    accentAccessible = WebWinter.Amber,
+    onAccent = Color.Black,
+    onAccentAccessible = Color.Black,
+    accentBrush = WebWinter.AmberBrush,
+    highlight = WebWinter.IceHighlight,
+    surfaceFill = WebWinter.GlassFill,
+    surfaceMuted = WebWinter.GlassMuted,
+    borderStart = WebWinter.BorderStart,
+    borderEnd = WebWinter.BorderEnd,
+    unreadDot = WebWinter.UnreadDot,
+    textPrimary = WebWinter.TextPrimary,
+    textSecondary = WebWinter.TextSecondary,
+    selectedNavBg = WebWinter.GlassFill,
+    selectedNavText = WebWinter.IceHighlight,
+    chipSelectedBg = Brush.horizontalGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF6F00))),
+    chipSelectedBorder = Color(0xFFFFE082),
+    chipSelectedText = Color.White,
+    chipUnselectedBg = Brush.horizontalGradient(listOf(WebWinter.GlassMuted, WebWinter.GlassMuted)),
+    chipUnselectedText = WebWinter.TextSecondary,
+    playCircleBg = Color.White,
+    playCircleIcon = WebWinter.Amber,
+    crystalStroke = Color.White.copy(alpha = 0.50f),
+    waveformUnplayed = Color.White.copy(alpha = 0.25f),
+    waveformPlayed = WebWinter.Amber,
+    displayFontFamily = FontFamily.Cursive,
+    devanagariFontFamily = FontFamily.Default,
+    artFallbackGradient = ::fallbackGradientFor,
+    artFallbackText = Color.White,
+    nowPlayingBgBrush = { title -> Brush.verticalGradient(fallbackGradientFor(title) + Color(0xFF0A1418)) },
+)
+
+private val LocalWebPalette = staticCompositionLocalOf { legacyDarkPalette() }
+
+@Composable
+private fun SangeetWebApp() {
+    val gate = remember { readSangeet2026GateFromUrl() }
+    var showStyleGuide by remember { mutableStateOf(gate.v2026Enabled && gate.styleGuideRequested) }
+
+    Sangeet2026ThemeProvider(v2026Enabled = gate.v2026Enabled) {
+        if (gate.v2026Enabled && showStyleGuide) {
+            Sangeet2026StyleGuideScreen(onClose = { showStyleGuide = false })
+            return@Sangeet2026ThemeProvider
+        }
+        val tokens = LocalSangeet2026Tokens.current
+        val activePalette = if (gate.v2026Enabled) rememberLightPastelPalette(tokens) else remember { legacyDarkPalette() }
+        CompositionLocalProvider(LocalWebPalette provides activePalette) {
+            SangeetLegacyWebApp(v2026Enabled = gate.v2026Enabled)
         }
     }
 }
 
 @Composable
-private fun SangeetWebApp() {
-    val colorScheme = darkColorScheme(
-        primary = WebWinter.Amber,
-        background = Color(0xFF0A1418),
-        surface = Color(0xFF101E24),
-        onBackground = WebWinter.TextPrimary,
-        onSurface = WebWinter.TextPrimary,
-    )
+private fun SangeetLegacyWebApp(v2026Enabled: Boolean) {
+    val p = LocalWebPalette.current
+    val tokens = LocalSangeet2026Tokens.current
+    val colorScheme = if (v2026Enabled) {
+        sangeet2026MaterialColorScheme(tokens)
+    } else {
+        darkColorScheme(
+            primary = WebWinter.Amber,
+            background = Color(0xFF0A1418),
+            surface = Color(0xFF101E24),
+            onBackground = WebWinter.TextPrimary,
+            onSurface = WebWinter.TextPrimary,
+        )
+    }
 
     MaterialTheme(colorScheme = colorScheme) {
         val scope = rememberCoroutineScope()
-        val audioPlayer = remember { Audio() }
+        val audioPlayer = remember {
+            Audio().apply {
+                setAttribute("playsinline", "true")
+                preload = "auto"
+            }
+        }
+        var audioUnlockRequired by remember { mutableStateOf(false) }
         val bitmapCache = remember { mutableStateMapOf<String, ImageBitmap?>() }
         val lyricsCache = remember { mutableStateMapOf<String, WebLyricsState>() }
 
@@ -749,6 +851,7 @@ private fun SangeetWebApp() {
         var isPlaying by remember { mutableStateOf(false) }
         var isResolvingAudio by remember { mutableStateOf(false) }
         var playbackError by remember { mutableStateOf<String?>(null) }
+        var activePlayRequestId by remember { mutableIntStateOf(0) }
         var currentTimeSec by remember { mutableDoubleStateOf(0.0) }
         var durationSec by remember { mutableDoubleStateOf(0.0) }
         var volume by remember { mutableFloatStateOf(0.85f) }
@@ -767,10 +870,17 @@ private fun SangeetWebApp() {
         var ratingsMap by remember { mutableStateOf(loadRatingsMap()) }
         var jamRoomCode by remember { mutableStateOf("") }
         var jamStatusText by remember { mutableStateOf("Not connected") }
+        val applyRemoteSyncRef = remember { mutableStateOf<((TogetherSessionState) -> Unit)?>(null) }
+        val togetherClient = remember(scope) {
+            V2026ListenTogetherClient(scope) { remote ->
+                applyRemoteSyncRef.value?.invoke(remote)
+            }
+        }
 
         var currentUser by remember { mutableStateOf(loadStoredUser()) }
         var customAvatarUrl by remember { mutableStateOf(localStorage.getItem(AVATAR_STORAGE_KEY)) }
         var showProfileDialog by remember { mutableStateOf(false) }
+        var showHomeAvatarDialog by remember { mutableStateOf(false) }
         var isGuest by remember { mutableStateOf(localStorage.getItem(GUEST_STORAGE_KEY) == "true") }
         var authStatusMessage by remember { mutableStateOf<String?>(null) }
         var hasUnreadBell by remember { mutableStateOf(true) }
@@ -813,25 +923,62 @@ private fun SangeetWebApp() {
             iframe.contentWindow?.postMessage("""{"event":"command","func":"$func","args":$argsJson}""", "*")
         }
 
+        fun updateEmbedFrameLayout() {
+            val iframe = document.getElementById("sangeet-embed-player") as? HTMLIFrameElement ?: return
+            val inPrimaryPlayer = isMiniPlayerOpen || (currentRoute == WebRoute.Jam && !showProfileDialog)
+            val isWide = window.innerWidth >= 768
+            val styleText = when {
+                inPrimaryPlayer && !isWide ->
+                    "position:fixed;bottom:188px;left:50%;transform:translateX(-50%);width:min(320px,calc(100vw - 32px));height:180px;border:0;border-radius:16px;z-index:9999;box-shadow:0 12px 32px rgba(15,23,42,0.28);"
+                inPrimaryPlayer && isWide ->
+                    "position:fixed;bottom:112px;right:16px;width:280px;height:158px;border:0;border-radius:16px;z-index:9999;box-shadow:0 12px 32px rgba(15,23,42,0.28);"
+                else ->
+                    "position:fixed;bottom:184px;right:16px;width:200px;height:112px;border:0;border-radius:14px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.45);"
+            }
+            iframe.setAttribute("style", styleText)
+        }
+
+        LaunchedEffect(usingEmbedFallback, isMiniPlayerOpen, currentRoute, showProfileDialog) {
+            if (usingEmbedFallback) {
+                updateEmbedFrameLayout()
+            }
+        }
+
         fun mountEmbedFrame(embedUrl: String) {
             clearEmbedFrame()
-            val sep = if (embedUrl.contains("?")) "&" else "?"
-            val fullUrl = "${embedUrl}${sep}origin=${encodeURIComponent(window.location.origin)}"
+            var fullUrl = embedUrl
+            if (!fullUrl.contains("playsinline=")) {
+                fullUrl += (if (fullUrl.contains("?")) "&" else "?") + "playsinline=1"
+            }
+            if (!fullUrl.contains("rel=")) {
+                fullUrl += "&rel=0"
+            }
+            fullUrl += "&origin=${encodeURIComponent(window.location.origin)}"
             val iframe = document.createElement("iframe") as HTMLIFrameElement
             iframe.id = "sangeet-embed-player"
             iframe.src = fullUrl
-            iframe.setAttribute("allow", "autoplay; encrypted-media")
-            iframe.setAttribute(
-                "style",
-                "position:fixed;bottom:104px;right:16px;width:220px;height:124px;border:0;border-radius:14px;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.6);",
-            )
+            iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture")
+            iframe.setAttribute("playsinline", "true")
             iframe.onload = {
                 iframe.contentWindow?.postMessage("""{"event":"listening","id":1}""", "*")
+                iframe.contentWindow?.postMessage("""{"event":"command","func":"addEventListener","args":["onStateChange"]}""", "*")
                 sendEmbedCommand("setVolume", "[${(volume * 100).toInt().coerceIn(0, 100)}]")
                 Unit
             }
             document.body?.appendChild(iframe)
             usingEmbedFallback = true
+            updateEmbedFrameLayout()
+            isPlaying = false
+            isResolvingAudio = true
+            val requestId = activePlayRequestId
+            scope.launch {
+                delay(2000L)
+                if (activePlayRequestId == requestId && usingEmbedFallback && !isPlaying) {
+                    isResolvingAudio = false
+                    audioUnlockRequired = true
+                    playbackError = "Tap the YouTube player below to start audio."
+                }
+            }
         }
 
         fun applyVolume(newVol: Float) {
@@ -843,7 +990,7 @@ private fun SangeetWebApp() {
             }
         }
 
-        fun seekToSec(targetSec: Double) {
+        fun seekToSec(targetSec: Double, broadcastToSession: Boolean = true) {
             val maxSec = if (durationSec > 0.0) durationSec else (targetSec + 600.0)
             val clamped = targetSec.coerceIn(0.0, maxSec)
             currentTimeSec = clamped
@@ -852,19 +999,48 @@ private fun SangeetWebApp() {
             } else {
                 audioPlayer.currentTime = clamped
             }
+            if (broadcastToSession && togetherClient.uiState.canControlPlayback) {
+                togetherClient.syncPlayback(
+                    trackId = activeTrack?.id,
+                    trackTitle = activeTrack?.title,
+                    trackArtist = activeTrack?.subtitle,
+                    trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                    isPlaying = isPlaying,
+                    positionMs = (clamped * 1000.0).toLong(),
+                    action = "seek",
+                )
+            }
         }
 
         fun seekBySec(deltaSec: Double) = seekToSec(currentTimeSec + deltaSec)
 
-        fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null) {
+        fun retryLyrics() {
+            val item = activeTrack ?: return
+            lyricsCache.remove(item.id)
+            lyricsState = WebLyricsState(isLoading = true)
+            scope.launch {
+                val fetched = fetchLyricsFromApi(item.title, item.subtitle)
+                if (fetched.errorMessage == null && (fetched.lines.isNotEmpty() || fetched.isInstrumental)) {
+                    lyricsCache[item.id] = fetched
+                }
+                if (activeTrack?.id == item.id) {
+                    lyricsState = fetched
+                }
+            }
+        }
+
+        fun playTrack(item: WebMediaItem, sourceList: List<WebMediaItem>? = null, broadcastToSession: Boolean = true) {
             if (sourceList != null && sourceList.isNotEmpty()) queue = sourceList
+            activePlayRequestId += 1
+            val requestId = activePlayRequestId
             activeTrack = item
             playbackError = null
+            audioUnlockRequired = false
             isResolvingAudio = true
             isPlaying = false
             currentTimeSec = 0.0
             durationSec = 0.0
-            currentEmbedUrl = "https://www.youtube.com/embed/${encodeURIComponent(item.id)}?autoplay=1&enablejsapi=1"
+            currentEmbedUrl = "https://www.youtube.com/embed/${encodeURIComponent(item.id)}?autoplay=1&enablejsapi=1&playsinline=1&rel=0"
             audioPlayer.pause()
             clearEmbedFrame()
 
@@ -880,7 +1056,9 @@ private fun SangeetWebApp() {
                 lyricsState = WebLyricsState(isLoading = true)
                 scope.launch {
                     val fetched = fetchLyricsFromApi(item.title, item.subtitle)
-                    lyricsCache[item.id] = fetched
+                    if (fetched.errorMessage == null && (fetched.lines.isNotEmpty() || fetched.isInstrumental)) {
+                        lyricsCache[item.id] = fetched
+                    }
                     if (activeTrack?.id == item.id) {
                         lyricsState = fetched
                     }
@@ -888,35 +1066,64 @@ private fun SangeetWebApp() {
             }
 
             // Play synchronously via same-origin /api/audio proxy (preserves user-gesture unlock & avoids IP 403)
+            if (broadcastToSession && togetherClient.uiState.canControlPlayback) {
+                togetherClient.syncPlayback(
+                    trackId = item.id,
+                    trackTitle = item.title,
+                    trackArtist = item.subtitle,
+                    trackThumbnailUrl = item.thumbnailUrl,
+                    isPlaying = false,
+                    positionMs = 0L,
+                    action = "track_change",
+                )
+            }
             val proxyAudioUrl = "/api/audio?id=${encodeURIComponent(item.id)}"
             audioPlayer.src = proxyAudioUrl
             audioPlayer.volume = volume.toDouble()
+            audioPlayer.load()
             audioPlayer.play().then(
                 onFulfilled = {
-                    isResolvingAudio = false
-                    isPlaying = true
+                    if (activePlayRequestId != requestId) return@then
+                    audioUnlockRequired = false
+                    playbackError = null
+                    if (!audioPlayer.paused && audioPlayer.readyState >= 2) {
+                        isResolvingAudio = false
+                        isPlaying = true
+                    }
                 },
-                onRejected = {
-                    // Fallback to /api/stream embedUrl if direct proxy playback was rejected
-                    scope.launch {
-                        fetchStreamTarget(item.id)
-                            .onSuccess { target ->
-                                currentEmbedUrl = target.embedUrl
-                                if (target.embedUrl != null) {
-                                    mountEmbedFrame(target.embedUrl)
-                                    isResolvingAudio = false
-                                    isPlaying = true
-                                } else {
+                onRejected = { err ->
+                    if (activePlayRequestId != requestId) return@then
+                    val errText = err?.toString().orEmpty()
+                    if (errText.contains("NotAllowedError", ignoreCase = true) ||
+                        errText.contains("user didn't interact", ignoreCase = true) ||
+                        errText.contains("not allowed", ignoreCase = true)
+                    ) {
+                        isResolvingAudio = false
+                        isPlaying = false
+                        audioUnlockRequired = true
+                        playbackError = "Tap to Start Listening"
+                    } else {
+                        // Fallback to /api/stream embedUrl if direct proxy playback was rejected
+                        scope.launch {
+                            fetchStreamTarget(item.id)
+                                .onSuccess { target ->
+                                    if (activePlayRequestId != requestId) return@onSuccess
+                                    currentEmbedUrl = target.embedUrl
+                                    if (target.embedUrl != null) {
+                                        mountEmbedFrame(target.embedUrl)
+                                    } else {
+                                        isResolvingAudio = false
+                                        isPlaying = false
+                                        playbackError = "Tap Play to start"
+                                    }
+                                }
+                                .onFailure {
+                                    if (activePlayRequestId != requestId) return@onFailure
                                     isResolvingAudio = false
                                     isPlaying = false
                                     playbackError = "Tap Play to start"
                                 }
-                            }
-                            .onFailure {
-                                isResolvingAudio = false
-                                isPlaying = false
-                                playbackError = "Tap Play to start"
-                            }
+                        }
                     }
                 },
             )
@@ -937,17 +1144,191 @@ private fun SangeetWebApp() {
             playTrack(queue[nextIdx])
         }
 
+        fun togglePlayPause(fallbackTrack: WebMediaItem) {
+            if (isResolvingAudio && playbackError == null && !audioUnlockRequired) return
+            if (usingEmbedFallback) {
+                val nextPlaying = !isPlaying
+                if (isPlaying) {
+                    sendEmbedCommand("pauseVideo")
+                    isPlaying = false
+                    isResolvingAudio = false
+                } else {
+                    isResolvingAudio = true
+                    playbackError = null
+                    sendEmbedCommand("playVideo")
+                }
+                if (togetherClient.uiState.canControlPlayback) {
+                    togetherClient.syncPlayback(
+                        trackId = activeTrack?.id ?: fallbackTrack.id,
+                        trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                        trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                        trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                        isPlaying = nextPlaying,
+                        positionMs = (currentTimeSec * 1000.0).toLong(),
+                        action = if (nextPlaying) "play" else "pause",
+                    )
+                }
+            } else if (isPlaying) {
+                audioPlayer.pause()
+                isPlaying = false
+                isResolvingAudio = false
+                if (togetherClient.uiState.canControlPlayback) {
+                    togetherClient.syncPlayback(
+                        trackId = activeTrack?.id ?: fallbackTrack.id,
+                        trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                        trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                        trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                        isPlaying = false,
+                        positionMs = (currentTimeSec * 1000.0).toLong(),
+                        action = "pause",
+                    )
+                }
+            } else if (audioPlayer.src.isNotBlank()) {
+                val requestId = activePlayRequestId
+                isResolvingAudio = true
+                playbackError = null
+                audioPlayer.play().then(
+                    onFulfilled = {
+                        if (activePlayRequestId != requestId) return@then
+                        audioUnlockRequired = false
+                        playbackError = null
+                        if (!audioPlayer.paused && audioPlayer.readyState >= 2) {
+                            isResolvingAudio = false
+                            isPlaying = true
+                        }
+                        if (togetherClient.uiState.canControlPlayback) {
+                            togetherClient.syncPlayback(
+                                trackId = activeTrack?.id ?: fallbackTrack.id,
+                                trackTitle = activeTrack?.title ?: fallbackTrack.title,
+                                trackArtist = activeTrack?.subtitle ?: fallbackTrack.subtitle,
+                                trackThumbnailUrl = activeTrack?.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                                isPlaying = true,
+                                positionMs = (currentTimeSec * 1000.0).toLong(),
+                                action = "play",
+                            )
+                        }
+                    },
+                    onRejected = { err ->
+                        if (activePlayRequestId != requestId) return@then
+                        val errText = err?.toString().orEmpty()
+                        isResolvingAudio = false
+                        isPlaying = false
+                        if (errText.contains("NotAllowedError", ignoreCase = true) ||
+                            errText.contains("user didn't interact", ignoreCase = true) ||
+                            errText.contains("not allowed", ignoreCase = true)
+                        ) {
+                            audioUnlockRequired = true
+                            playbackError = "Tap to Start Listening"
+                        } else {
+                            playbackError = errText.ifBlank { "Playback failed" }
+                        }
+                    },
+                )
+            } else {
+                playTrack(fallbackTrack)
+            }
+        }
+
+        applyRemoteSyncRef.value = { remote ->
+            val remoteTrackId = remote.trackId
+            if (!remoteTrackId.isNullOrBlank() && activeTrack?.id != remoteTrackId) {
+                val syncedItem = WebMediaItem(
+                    id = remoteTrackId,
+                    title = remote.trackTitle ?: "Synced Track",
+                    subtitle = remote.trackArtist ?: "Listen Together",
+                    thumbnailUrl = remote.trackThumbnailUrl,
+                )
+                playTrack(syncedItem, broadcastToSession = false)
+            }
+            val targetSec = remote.positionMs.toDouble() / 1000.0
+            if (kotlin.math.abs(currentTimeSec - targetSec) > 2.5) {
+                seekToSec(targetSec, broadcastToSession = false)
+            }
+            if (remote.isPlaying && !isPlaying && activeTrack != null && !isResolvingAudio) {
+                if (usingEmbedFallback) {
+                    sendEmbedCommand("playVideo")
+                    isPlaying = true
+                } else if (audioPlayer.src.isNotBlank()) {
+                    audioPlayer.play().then(
+                        onFulfilled = {
+                            isPlaying = true
+                            audioUnlockRequired = false
+                            playbackError = null
+                        },
+                        onRejected = { err ->
+                            val errText = err?.toString().orEmpty()
+                            isPlaying = false
+                            if (errText.contains("NotAllowedError", ignoreCase = true) || errText.contains("user didn't interact", ignoreCase = true)) {
+                                audioUnlockRequired = true
+                                playbackError = "Tap to Start Listening"
+                            } else {
+                                playbackError = errText.ifBlank { "Playback blocked" }
+                            }
+                        },
+                    )
+                }
+            } else if (!remote.isPlaying && isPlaying) {
+                if (usingEmbedFallback) sendEmbedCommand("pauseVideo") else audioPlayer.pause()
+                isPlaying = false
+            }
+        }
+
         DisposableEffect(audioPlayer) {
+            fun handleEmbedPlayerState(stateCode: Int) {
+                when (stateCode) {
+                    1 -> {
+                        val wasPlaying = isPlaying
+                        isResolvingAudio = false
+                        isPlaying = true
+                        audioUnlockRequired = false
+                        playbackError = null
+                        if (!wasPlaying && togetherClient.uiState.canControlPlayback && activeTrack != null) {
+                            togetherClient.syncPlayback(
+                                trackId = activeTrack?.id,
+                                trackTitle = activeTrack?.title,
+                                trackArtist = activeTrack?.subtitle,
+                                trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                                isPlaying = true,
+                                positionMs = (currentTimeSec * 1000.0).toLong(),
+                                action = "play",
+                            )
+                        }
+                    }
+                    2 -> {
+                        isResolvingAudio = false
+                        isPlaying = false
+                    }
+                    3 -> {
+                        isResolvingAudio = true
+                    }
+                    0 -> {
+                        isResolvingAudio = false
+                        isPlaying = false
+                        skipRelative(+1)
+                    }
+                    -1 -> {
+                        isResolvingAudio = false
+                        isPlaying = false
+                    }
+                }
+            }
             val msgListener: (org.w3c.dom.events.Event) -> Unit = { ev ->
                 runCatching {
                     val data = ev.asDynamic().data
                     val json: dynamic = if (data is String) JSON.parse<dynamic>(data) else data
-                    if (json != null && json.event == "infoDelivery" && json.info != null) {
-                        val info = json.info
-                        val ct = info.currentTime as? Double
-                        val dur = info.duration as? Double
-                        if (ct != null && ct.isFinite()) currentTimeSec = ct
-                        if (dur != null && dur.isFinite() && dur > 0.0) durationSec = dur
+                    if (json != null && usingEmbedFallback) {
+                        if (json.event == "infoDelivery" && json.info != null) {
+                            val info = json.info
+                            val ct = info.currentTime as? Double
+                            val dur = info.duration as? Double
+                            val st = (info.playerState as? Number)?.toInt()
+                            if (ct != null && ct.isFinite()) currentTimeSec = ct
+                            if (dur != null && dur.isFinite() && dur > 0.0) durationSec = dur
+                            if (st != null) handleEmbedPlayerState(st)
+                        } else if (json.event == "onStateChange") {
+                            val st = (json.info as? Number)?.toInt()
+                            if (st != null) handleEmbedPlayerState(st)
+                        }
                     }
                 }
             }
@@ -955,23 +1336,84 @@ private fun SangeetWebApp() {
             audioPlayer.ontimeupdate = {
                 currentTimeSec = audioPlayer.currentTime
                 if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
+                if (!usingEmbedFallback && !audioPlayer.paused && audioPlayer.currentTime > 0.0) {
+                    isResolvingAudio = false
+                    isPlaying = true
+                    audioUnlockRequired = false
+                    playbackError = null
+                }
                 Unit
             }
             audioPlayer.onloadedmetadata = {
                 if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
                 Unit
             }
-            audioPlayer.onended = { isPlaying = false; skipRelative(+1); Unit }
+            audioPlayer.ondurationchange = {
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
+                Unit
+            }
+            audioPlayer.oncanplay = {
+                if (audioPlayer.duration.isFinite() && audioPlayer.duration > 0.0) durationSec = audioPlayer.duration
+                isResolvingAudio = false
+                Unit
+            }
+            audioPlayer.onplaying = {
+                val wasPlaying = isPlaying
+                isResolvingAudio = false
+                isPlaying = true
+                audioUnlockRequired = false
+                playbackError = null
+                if (!wasPlaying && togetherClient.uiState.canControlPlayback && activeTrack != null) {
+                    togetherClient.syncPlayback(
+                        trackId = activeTrack?.id,
+                        trackTitle = activeTrack?.title,
+                        trackArtist = activeTrack?.subtitle,
+                        trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                        isPlaying = true,
+                        positionMs = (currentTimeSec * 1000.0).toLong(),
+                        action = "play",
+                    )
+                }
+                Unit
+            }
+            audioPlayer.onpause = {
+                if (!usingEmbedFallback) {
+                    isPlaying = false
+                }
+                Unit
+            }
+            audioPlayer.onwaiting = {
+                if (!usingEmbedFallback && activeTrack != null) {
+                    isResolvingAudio = true
+                }
+                Unit
+            }
+            audioPlayer.onstalled = {
+                if (!usingEmbedFallback && activeTrack != null && !isPlaying) {
+                    isResolvingAudio = true
+                }
+                Unit
+            }
+            audioPlayer.onended = {
+                isResolvingAudio = false
+                isPlaying = false
+                skipRelative(+1)
+                Unit
+            }
             audioPlayer.onerror = { _, _, _, _, _ ->
+                isPlaying = false
+                val errCode = audioPlayer.error?.code?.toInt()
                 val fallback = currentEmbedUrl
                 if (fallback != null && !usingEmbedFallback) {
                     mountEmbedFrame(fallback)
-                    isResolvingAudio = false
-                    isPlaying = true
                 } else {
                     isResolvingAudio = false
-                    isPlaying = false
-                    playbackError = "Stream unavailable"
+                    playbackError = when (errCode) {
+                        2 -> "Network error loading audio"
+                        3 -> "Audio decode error"
+                        4 -> "Audio stream unavailable"
+                        else -> "Stream unavailable"
+                    }
                 }
                 Unit
             }
@@ -1003,25 +1445,35 @@ private fun SangeetWebApp() {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(WebWinter.BgBrush),
+                    .background(p.bgBrush),
             ) {
                 val isCompact = maxWidth < 680.dp
 
-                Column(modifier = Modifier.fillMaxSize()) {
+                val shellBottomInset = when {
+                    !v2026Enabled -> 0.dp
+                    activeTrack != null -> 164.dp
+                    else -> 88.dp
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = shellBottomInset),
+                ) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        if (!isCompact) {
+                        if (!isCompact && !v2026Enabled) {
                             Column(
                                 modifier = Modifier
                                     .width(220.dp)
                                     .fillMaxHeight()
-                                    .background(Color(0xFF0C171C))
+                                    .background(p.sidebarBg)
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
                                     text = "Sangeet",
-                                    color = WebWinter.TextPrimary,
-                                    fontFamily = FontFamily.Cursive,
+                                    color = p.textPrimary,
+                                    fontFamily = p.displayFontFamily,
                                     fontSize = 28.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(bottom = 8.dp),
@@ -1033,14 +1485,14 @@ private fun SangeetWebApp() {
                                             .fillMaxWidth()
                                             .height(42.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (selected) WebWinter.GlassFill else Color.Transparent)
+                                            .background(if (selected) p.selectedNavBg else Color.Transparent)
                                             .clickable { currentRoute = route }
                                             .padding(horizontal = 12.dp),
                                         contentAlignment = Alignment.CenterStart,
                                     ) {
                                         Text(
                                             text = route.label,
-                                            color = if (selected) WebWinter.IceHighlight else WebWinter.TextSecondary,
+                                            color = if (selected) p.selectedNavText else p.textSecondary,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp,
                                         )
@@ -1053,18 +1505,18 @@ private fun SangeetWebApp() {
                                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         val user = currentUser
                                         if (user != null) {
-                                            Text(user.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(user.email, color = WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(user.name, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(user.email, color = p.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             OutlinedButton(
                                                 onClick = { currentUser = null; localStorage.removeItem(USER_STORAGE_KEY) },
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) { Text("Sign out", fontSize = 12.sp) }
                                         } else {
-                                            Text(if (isGuest) "Guest Mode" else "Sign in", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            authStatusMessage?.let { Text(it, color = WebWinter.UnreadDot, fontSize = 11.sp) }
+                                            Text(if (isGuest) "Guest Mode" else "Sign in", color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            authStatusMessage?.let { Text(it, color = p.unreadDot, fontSize = 11.sp) }
                                             Button(
                                                 onClick = { startGoogleOAuth() },
-                                                colors = ButtonDefaults.buttonColors(containerColor = WebWinter.Amber, contentColor = Color.Black),
+                                                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) { Text("Google Sign-In", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                                             if (!isGuest) {
@@ -1086,12 +1538,14 @@ private fun SangeetWebApp() {
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            // Module U2: Winter ProfileHeader + Search + Bell
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                            val useA4HomeHeader = v2026Enabled && (currentRoute == WebRoute.Home || showProfileDialog)
+                            if (!useA4HomeHeader) {
+                                // Module U2: Winter ProfileHeader + Search + Bell
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                 val user = currentUser
                                 val activeAvatarUrl = customAvatarUrl ?: user?.picture
                                 val initials = (user?.name ?: "G").take(1).uppercase()
@@ -1105,8 +1559,8 @@ private fun SangeetWebApp() {
                                         modifier = Modifier
                                             .size(42.dp)
                                             .clip(CircleShape)
-                                            .border(1.5.dp, WebWinter.BorderStart, CircleShape)
-                                            .background(WebWinter.AmberBrush),
+                                            .border(1.5.dp, p.borderStart, CircleShape)
+                                            .background(p.accentBrush),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (activeAvatarUrl != null) {
@@ -1117,7 +1571,7 @@ private fun SangeetWebApp() {
                                                 modifier = Modifier.fillMaxSize().clip(CircleShape),
                                             )
                                         } else {
-                                            Text(initials, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                            Text(initials, color = p.onAccent, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                         }
                                     }
                                     if (activeAvatarUrl == null) {
@@ -1126,11 +1580,11 @@ private fun SangeetWebApp() {
                                                 .size(16.dp)
                                                 .align(Alignment.BottomEnd)
                                                 .clip(CircleShape)
-                                                .background(WebWinter.Amber)
-                                                .border(1.dp, Color.Black, CircleShape),
+                                                .background(p.accent)
+                                                .border(1.dp, p.onAccent, CircleShape),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Text("+", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text("+", color = p.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -1139,15 +1593,15 @@ private fun SangeetWebApp() {
                                     val given = user?.name?.substringBefore(" ")
                                     Text(
                                         text = if (given != null) "Hello, $given," else "Hello, there",
-                                        color = WebWinter.TextSecondary,
+                                        color = p.textSecondary,
                                         fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "Welcome Back",
-                                        color = WebWinter.TextPrimary,
-                                        fontFamily = FontFamily.Cursive,
+                                        color = p.textPrimary,
+                                        fontFamily = p.displayFontFamily,
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -1161,21 +1615,21 @@ private fun SangeetWebApp() {
                                 }
 
                                 TextButton(onClick = { showSearchBar = !showSearchBar; currentRoute = WebRoute.Search }) {
-                                    SearchVectorIcon(color = WebWinter.IceHighlight)
+                                    SearchVectorIcon(color = p.highlight)
                                 }
 
                                 Box(
                                     modifier = Modifier
                                         .defaultMinSize(44.dp, 44.dp)
                                         .clip(CircleShape)
-                                        .background(WebWinter.GlassMuted)
+                                        .background(p.surfaceMuted)
                                         .clickable {
                                             showNotifications = !showNotifications
                                             hasUnreadBell = false
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    BellVectorIcon(color = WebWinter.TextPrimary)
+                                    BellVectorIcon(color = p.textPrimary)
                                     if (hasUnreadBell) {
                                         Box(
                                             modifier = Modifier
@@ -1183,13 +1637,14 @@ private fun SangeetWebApp() {
                                                 .align(Alignment.TopEnd)
                                                 .offset(x = (-10).dp, y = 10.dp)
                                                 .clip(CircleShape)
-                                                .background(WebWinter.UnreadDot),
+                                                .background(p.unreadDot),
                                         )
                                     }
                                 }
                             }
+                            }
 
-                            if (showProfileDialog) {
+                            if (showProfileDialog && !v2026Enabled) {
                                 val activeAvatar = customAvatarUrl ?: currentUser?.picture
                                 WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1200,18 +1655,18 @@ private fun SangeetWebApp() {
                                         ) {
                                             Text(
                                                 text = if (activeAvatar == null) "Upload Profile Picture" else "Profile & Picture",
-                                                color = Color.White,
+                                                color = p.textPrimary,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             TextButton(onClick = { showProfileDialog = false }) {
-                                                Text("Close", color = WebWinter.IceHighlight, fontSize = 12.sp)
+                                                Text("Close", color = p.highlight, fontSize = 12.sp)
                                             }
                                         }
                                         if (activeAvatar == null) {
                                             Text(
                                                 "No profile picture linked yet. Upload one to display on your Home header.",
-                                                color = WebWinter.TextSecondary,
+                                                color = p.textSecondary,
                                                 fontSize = 12.sp,
                                             )
                                         }
@@ -1223,7 +1678,7 @@ private fun SangeetWebApp() {
                                                         localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl)
                                                     }
                                                 },
-                                                colors = ButtonDefaults.buttonColors(containerColor = WebWinter.Amber, contentColor = Color.Black),
+                                                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                                             ) {
                                                 Text(if (activeAvatar == null) "Upload Picture" else "Change Profile Picture", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                             }
@@ -1248,18 +1703,19 @@ private fun SangeetWebApp() {
                             if (showNotifications) {
                                 WinterGlassBox(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("Notifications", color = WebWinter.IceHighlight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        Text("Winter Theme UI & Embed Player controls are live.", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                                        Text("Notifications", color = p.highlight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("Winter Theme UI & Embed Player controls are live.", color = p.textSecondary, fontSize = 12.sp)
                                     }
                                 }
                             }
 
-                            if (!isCompact || showSearchBar || currentRoute == WebRoute.Search) {
+                            if (!useA4HomeHeader && (!isCompact || showSearchBar || currentRoute == WebRoute.Search)) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(WebWinter.GlassFill)
+                                        .background(if (p.isLight) p.surfaceMuted else p.surfaceFill)
+                                        .border(1.dp, p.borderEnd, RoundedCornerShape(999.dp))
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -1271,12 +1727,12 @@ private fun SangeetWebApp() {
                                                 if (it.isNotBlank()) currentRoute = WebRoute.Search
                                             },
                                             singleLine = true,
-                                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                                            cursorBrush = SolidColor(WebWinter.Amber),
+                                            textStyle = TextStyle(color = p.textPrimary, fontSize = 14.sp),
+                                            cursorBrush = SolidColor(p.accentAccessible),
                                             modifier = Modifier.fillMaxWidth(),
                                             decorationBox = { inner ->
                                                 if (searchQuery.isEmpty()) {
-                                                    Text("Search songs, artists, albums...", color = WebWinter.TextSecondary, fontSize = 14.sp)
+                                                    Text("Search songs, artists, albums...", color = p.textSecondary, fontSize = 14.sp)
                                                 }
                                                 inner()
                                             },
@@ -1285,7 +1741,7 @@ private fun SangeetWebApp() {
                                     if (searchQuery.isNotEmpty()) {
                                         Text(
                                             text = "Clear",
-                                            color = WebWinter.IceHighlight,
+                                            color = p.highlight,
                                             fontSize = 12.sp,
                                             modifier = Modifier.clickable {
                                                 searchQuery = ""
@@ -1296,8 +1752,196 @@ private fun SangeetWebApp() {
                                 }
                             }
 
-                            when (currentRoute) {
+                            if (v2026Enabled && showProfileDialog) {
+                                val bottomInset = if (activeTrack != null) 180 else 104
+                                V2026ProfileScreen(
+                                    userName = currentUser?.name,
+                                    userEmail = currentUser?.email,
+                                    avatarUrl = customAvatarUrl ?: currentUser?.picture,
+                                    isGuest = isGuest,
+                                    authStatusMessage = authStatusMessage,
+                                    bitmapCache = bitmapCache,
+                                    bottomInsetDp = bottomInset,
+                                    onSignInGoogle = { startGoogleOAuth() },
+                                    onContinueAsGuest = {
+                                        isGuest = true
+                                        localStorage.setItem(GUEST_STORAGE_KEY, "true")
+                                    },
+                                    onSignOut = {
+                                        currentUser = null
+                                        localStorage.removeItem(USER_STORAGE_KEY)
+                                        isGuest = false
+                                        localStorage.removeItem(GUEST_STORAGE_KEY)
+                                    },
+                                    onOpenDevelopers = {
+                                        showProfileDialog = false
+                                        currentRoute = WebRoute.Developers
+                                    },
+                                    onOpenListenTogether = {
+                                        showProfileDialog = false
+                                        currentRoute = WebRoute.Jam
+                                    },
+                                    onDismissAuthError = { authStatusMessage = null },
+                                    onBackHome = {
+                                        showProfileDialog = false
+                                        currentRoute = WebRoute.Home
+                                    },
+                                )
+                            } else when (currentRoute) {
                                 WebRoute.Home -> {
+                                    if (v2026Enabled) {
+                                        Sangeet2026HomeScreen(
+                                            isCompact = isCompact,
+                                            userName = currentUser?.name,
+                                            avatarUrl = customAvatarUrl ?: currentUser?.picture,
+                                            hasUnreadBell = hasUnreadBell,
+                                            searchQuery = searchQuery,
+                                            feedState = feedState,
+                                            moodChips = HOME_MOOD_CHIPS,
+                                            selectedMoodQuery = selectedMoodQuery,
+                                            recentItems = recentItems,
+                                            bitmapCache = bitmapCache,
+                                            onAvatarClick = { showHomeAvatarDialog = true },
+                                            onListenTogetherClick = { currentRoute = WebRoute.Jam },
+                                            onBellClick = {
+                                                showNotifications = !showNotifications
+                                                hasUnreadBell = false
+                                            },
+                                            onSearchQueryChange = {
+                                                searchQuery = it
+                                                if (it.isNotBlank()) currentRoute = WebRoute.Search
+                                            },
+                                            onClearSearch = { searchQuery = "" },
+                                            onRetryFeed = { refreshEpoch += 1 },
+                                            onOpenSearch = { currentRoute = WebRoute.Search },
+                                            onSelectMood = { selectedMoodQuery = it },
+                                            onPlayTrack = { item, list -> playTrack(item, list) },
+                                            footerContent = {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    HorizontalDivider(color = p.borderEnd)
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text("Made with", color = p.textSecondary, fontSize = 12.sp)
+                                                        HeartVectorIcon(filled = true, color = p.accentAccessible, sizeDp = 12.dp)
+                                                        Text("by ${WebCredits.BRAND_NAME}", color = p.textSecondary, fontSize = 12.sp)
+                                                    }
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                        Text("GitHub (${WebCredits.DEV_GITHUB_HANDLE})", color = p.highlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_GITHUB_URL) })
+                                                        Text("IG (@${WebCredits.DEV_IG_HANDLE})", color = p.highlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_IG_URL) })
+                                                        Text("Developers", color = p.accentAccessible, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { currentRoute = WebRoute.Developers })
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (showHomeAvatarDialog) {
+                                            val tokens = com.anmol.sangeet.web.theme.LocalSangeet2026Tokens.current
+                                            val tc = tokens.colors
+                                            val tt = tokens.typography
+                                            val ts = tokens.spacing
+                                            val tsh = tokens.shapes
+                                            val activeAvatarUrl = customAvatarUrl ?: currentUser?.picture
+                                            val displayInitial = (currentUser?.name?.trim()?.take(1) ?: "S").uppercase()
+                                            AlertDialog(
+                                                onDismissRequest = { showHomeAvatarDialog = false },
+                                                containerColor = tc.surface,
+                                                titleContentColor = tc.textPrimary,
+                                                textContentColor = tc.textSecondary,
+                                                shape = RoundedCornerShape(tsh.card),
+                                                title = {
+                                                    Text("Profile Picture", color = tc.textPrimary, style = tt.title)
+                                                },
+                                                text = {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(ts.sm)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(ts.sm),
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(52.dp)
+                                                                    .clip(RoundedCornerShape(14.dp))
+                                                                    .background(tc.surfaceSubtle)
+                                                                    .border(1.dp, tc.outline, RoundedCornerShape(14.dp)),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                if (activeAvatarUrl != null) {
+                                                                    SafeWebArt(
+                                                                        title = displayInitial,
+                                                                        thumbnailUrl = activeAvatarUrl,
+                                                                        bitmapCache = bitmapCache,
+                                                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                                                    )
+                                                                } else {
+                                                                    Text(displayInitial, color = tc.textPrimary, style = tt.title)
+                                                                }
+                                                            }
+                                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                Text(
+                                                                    text = currentUser?.name ?: if (isGuest) "Guest Listener" else "Sangeet Listener",
+                                                                    color = tc.textPrimary,
+                                                                    style = tt.label,
+                                                                )
+                                                                Text(
+                                                                    text = if (activeAvatarUrl != null) "Tap below to update your photo." else "Upload an image for your Home header.",
+                                                                    color = tc.textSecondary,
+                                                                    style = tt.caption,
+                                                                )
+                                                            }
+                                                        }
+                                                        Button(
+                                                            onClick = {
+                                                                showHomeAvatarDialog = false
+                                                                pickAvatarImage { dataUrl ->
+                                                                    customAvatarUrl = dataUrl
+                                                                    localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl)
+                                                                }
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = tc.brandAccessible,
+                                                                contentColor = tc.onBrandAccessible,
+                                                            ),
+                                                            shape = RoundedCornerShape(tsh.pill),
+                                                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                                                        ) {
+                                                            Text("Change your profile picture", style = tt.label)
+                                                        }
+                                                        if (customAvatarUrl != null) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    customAvatarUrl = null
+                                                                    localStorage.removeItem(AVATAR_STORAGE_KEY)
+                                                                    showHomeAvatarDialog = false
+                                                                },
+                                                                shape = RoundedCornerShape(tsh.pill),
+                                                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                                            ) {
+                                                                Text("Reset to Default", color = tc.textPrimary, style = tt.label)
+                                                            }
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                showHomeAvatarDialog = false
+                                                                showProfileDialog = true
+                                                            },
+                                                            shape = RoundedCornerShape(tsh.pill),
+                                                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                                                        ) {
+                                                            Text("Open Profile", color = tc.textPrimary, style = tt.label)
+                                                        }
+                                                    }
+                                                },
+                                                confirmButton = {
+                                                    TextButton(onClick = { showHomeAvatarDialog = false }) {
+                                                        Text("Close", color = tc.textSecondary, style = tt.label)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    } else {
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1306,11 +1950,11 @@ private fun SangeetWebApp() {
                                     ) {
                                         when (val st = feedState) {
                                             is WebFeedState.Loading -> Box(Modifier.fillMaxWidth().height(210.dp), contentAlignment = Alignment.Center) {
-                                                CircularProgressIndicator(color = WebWinter.IceHighlight)
+                                                CircularProgressIndicator(color = p.highlight)
                                             }
-                                            is WebFeedState.Empty -> Text(st.message, color = WebWinter.TextSecondary)
+                                            is WebFeedState.Empty -> Text(st.message, color = p.textSecondary)
                                             is WebFeedState.Error -> Column {
-                                                Text(st.message, color = WebWinter.UnreadDot)
+                                                Text(st.message, color = p.unreadDot)
                                                 Button(onClick = { refreshEpoch += 1 }) { Text("Retry") }
                                             }
                                             is WebFeedState.Loaded -> {
@@ -1327,19 +1971,19 @@ private fun SangeetWebApp() {
                                                                 .width(178.dp)
                                                                 .height(226.dp)
                                                                 .clip(RoundedCornerShape(24.dp))
-                                                                .background(WebWinter.GlassFill)
+                                                                .background(p.surfaceFill)
                                                                 .clickable { playTrack(heroItem, st.items) },
                                                         ) {
                                                             SafeWebArt(heroItem.title, heroItem.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
                                                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
                                                             Column(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp).padding(end = 40.dp)) {
-                                                                Text(heroItem.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                                Text(heroItem.subtitle, color = WebWinter.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                Text(heroItem.title, color = Color.White, fontFamily = p.displayFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                Text(heroItem.subtitle, color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                             }
                                                             Box(
                                                                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(36.dp).clip(CircleShape).background(Color.White),
                                                                 contentAlignment = Alignment.Center,
-                                                            ) { PlayVectorIcon(color = WebWinter.Amber, sizeDp = 14.dp) }
+                                                            ) { PlayVectorIcon(color = p.accentAccessible, sizeDp = 14.dp) }
                                                         }
                                                     }
 
@@ -1350,8 +1994,8 @@ private fun SangeetWebApp() {
                                                         Column(
                                                             modifier = Modifier.clickable { currentRoute = WebRoute.Search }.padding(start = 6.dp, bottom = 2.dp),
                                                         ) {
-                                                            Text("Discover", color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                                                            ArrowRightIcon(color = Color.White, sizeDp = 18.dp)
+                                                            Text("Discover", color = p.textPrimary, fontFamily = p.displayFontFamily, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                                                            ArrowRightIcon(color = p.textPrimary, sizeDp = 18.dp)
                                                         }
                                                         LazyRow(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1363,19 +2007,19 @@ private fun SangeetWebApp() {
                                                                         .width(138.dp)
                                                                         .height(166.dp)
                                                                         .clip(RoundedCornerShape(22.dp))
-                                                                        .background(WebWinter.GlassFill)
+                                                                        .background(p.surfaceFill)
                                                                         .clickable { playTrack(item, st.items) },
                                                                 ) {
                                                                     SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
                                                                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
                                                                     Column(modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).padding(end = 34.dp)) {
-                                                                        Text(item.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                                        Text(item.subtitle, color = WebWinter.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                        Text(item.title, color = Color.White, fontFamily = p.displayFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                        Text(item.subtitle, color = Color.White.copy(alpha = 0.82f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                                     }
                                                                     Box(
                                                                         modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(30.dp).clip(CircleShape).background(Color.White),
                                                                         contentAlignment = Alignment.Center,
-                                                                    ) { PlayVectorIcon(color = WebWinter.Amber, sizeDp = 12.dp) }
+                                                                    ) { PlayVectorIcon(color = p.accentAccessible, sizeDp = 12.dp) }
                                                                 }
                                                             }
                                                         }
@@ -1384,25 +2028,21 @@ private fun SangeetWebApp() {
                                             }
                                         }
 
-                                        Text("CATEGORIES", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
+                                        Text("CATEGORIES", color = p.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
                                         Row(
                                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             HOME_MOOD_CHIPS.forEach { (queryVal, label) ->
                                                 val selected = selectedMoodQuery == queryVal
-                                                val chipBg = if (selected) {
-                                                    Brush.horizontalGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF6F00)))
-                                                } else {
-                                                    Brush.horizontalGradient(listOf(WebWinter.GlassMuted, WebWinter.GlassMuted))
-                                                }
+                                                val chipBg = if (selected) p.chipSelectedBg else p.chipUnselectedBg
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(999.dp))
                                                         .background(chipBg)
                                                         .border(
                                                             width = 1.dp,
-                                                            color = if (selected) Color(0xFFFFE082) else WebWinter.BorderEnd,
+                                                            color = if (selected) p.chipSelectedBorder else p.borderEnd,
                                                             shape = RoundedCornerShape(999.dp),
                                                         )
                                                         .clickable { selectedMoodQuery = queryVal }
@@ -1410,8 +2050,8 @@ private fun SangeetWebApp() {
                                                 ) {
                                                     Text(
                                                         text = label,
-                                                        color = if (selected) Color.White else WebWinter.TextSecondary,
-                                                        fontFamily = FontFamily.Cursive,
+                                                        color = if (selected) p.chipSelectedText else p.chipUnselectedText,
+                                                        fontFamily = p.displayFontFamily,
                                                         fontSize = 15.sp,
                                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                     )
@@ -1419,9 +2059,9 @@ private fun SangeetWebApp() {
                                             }
                                         }
 
-                                        Text("RECENTLY PLAYED", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
+                                        Text("RECENTLY PLAYED", color = p.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.3.sp)
                                         if (recentItems.isEmpty()) {
-                                            Text("Tap any mix above to start listening.", color = WebWinter.TextSecondary, fontSize = 13.sp)
+                                            Text("Tap any mix above to start listening.", color = p.textSecondary, fontSize = 13.sp)
                                         } else {
                                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 items(recentItems, key = { it.id }) { item ->
@@ -1430,7 +2070,7 @@ private fun SangeetWebApp() {
                                                             .width(148.dp)
                                                             .height(106.dp)
                                                             .clip(RoundedCornerShape(20.dp))
-                                                            .background(WebWinter.GlassFill)
+                                                            .background(p.surfaceFill)
                                                             .clickable { playTrack(item, recentItems) },
                                                     ) {
                                                         SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxSize())
@@ -1438,11 +2078,11 @@ private fun SangeetWebApp() {
                                                         Box(
                                                             modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.White),
                                                             contentAlignment = Alignment.Center,
-                                                        ) { PlayVectorIcon(color = WebWinter.Amber, sizeDp = 11.dp) }
+                                                        ) { PlayVectorIcon(color = p.accentAccessible, sizeDp = 11.dp) }
                                                         Text(
                                                             text = item.title,
                                                             color = Color.White,
-                                                            fontFamily = FontFamily.Cursive,
+                                                            fontFamily = p.displayFontFamily,
                                                             fontSize = 15.sp,
                                                             fontWeight = FontWeight.SemiBold,
                                                             maxLines = 1,
@@ -1460,25 +2100,26 @@ private fun SangeetWebApp() {
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            HorizontalDivider(color = WebWinter.BorderEnd)
+                                            HorizontalDivider(color = p.borderEnd)
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text("Made with", color = WebWinter.TextSecondary, fontSize = 12.sp)
-                                                HeartVectorIcon(filled = true, color = WebWinter.Amber, sizeDp = 12.dp)
-                                                Text("by ${WebCredits.BRAND_NAME}", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                                                Text("Made with", color = p.textSecondary, fontSize = 12.sp)
+                                                HeartVectorIcon(filled = true, color = p.accentAccessible, sizeDp = 12.dp)
+                                                Text("by ${WebCredits.BRAND_NAME}", color = p.textSecondary, fontSize = 12.sp)
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                                Text("GitHub (${WebCredits.DEV_GITHUB_HANDLE})", color = WebWinter.IceHighlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_GITHUB_URL) })
-                                                Text("IG (@${WebCredits.DEV_IG_HANDLE})", color = WebWinter.IceHighlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_IG_URL) })
-                                                Text("Developers", color = WebWinter.Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { currentRoute = WebRoute.Developers })
+                                                Text("GitHub (${WebCredits.DEV_GITHUB_HANDLE})", color = p.highlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_GITHUB_URL) })
+                                                Text("IG (@${WebCredits.DEV_IG_HANDLE})", color = p.highlight, fontSize = 12.sp, modifier = Modifier.clickable { openExternalLink(WebCredits.DEV_IG_URL) })
+                                                Text("Developers", color = p.accentAccessible, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { currentRoute = WebRoute.Developers })
                                             }
                                         }
+                                    }
                                     }
                                 }
 
                                 WebRoute.Search -> {
                                     Text(
                                         text = if (searchQuery.isNotBlank()) "Results for \"$searchQuery\"" else "Discover",
-                                        color = Color.White,
+                                        color = p.textPrimary,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -1494,7 +2135,7 @@ private fun SangeetWebApp() {
                                 }
 
                                 WebRoute.Library -> {
-                                    Text("Liked & Recently Played", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                    Text("Liked & Recently Played", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                     val libraryItems = (likedItems + recentItems).distinctBy { it.id }
                                     val libState = if (libraryItems.isEmpty()) WebFeedState.Empty("Play or like songs to build your Library.") else WebFeedState.Loaded(libraryItems)
                                     TrackGridSection(
@@ -1509,35 +2150,113 @@ private fun SangeetWebApp() {
                                 }
 
                                 WebRoute.Jam -> {
-                                    Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text("Jam Together", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                        Text("Join a Sangeet Jam room from Android or Windows Desktop.", color = WebWinter.TextSecondary, fontSize = 14.sp)
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(WebWinter.GlassFill).padding(14.dp),
-                                        ) {
-                                            BasicTextField(
-                                                value = jamRoomCode,
-                                                onValueChange = { jamRoomCode = it.uppercase().take(12) },
-                                                singleLine = true,
-                                                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                                                cursorBrush = SolidColor(WebWinter.Amber),
-                                                modifier = Modifier.fillMaxWidth(),
-                                                decorationBox = { inner ->
-                                                    if (jamRoomCode.isEmpty()) Text("Enter Jam Room Code", color = WebWinter.TextSecondary)
-                                                    inner()
-                                                },
-                                            )
+                                    if (v2026Enabled) {
+                                        val bottomInset = if (activeTrack != null) 180 else 104
+                                        V2026ListenTogetherScreen(
+                                            state = togetherClient.uiState,
+                                            userDisplayName = currentUser?.name ?: "Host",
+                                            activeTrackTitle = activeTrack?.title,
+                                            activeTrackArtist = activeTrack?.subtitle,
+                                            hasActiveTrack = activeTrack != null,
+                                            audioUnlockRequired = audioUnlockRequired,
+                                            usingEmbedFallback = usingEmbedFallback,
+                                            playbackErrorMessage = playbackError,
+                                            bottomInsetDp = bottomInset + (if (usingEmbedFallback) 210 else 0),
+                                            onBack = { currentRoute = WebRoute.Home },
+                                            onCheckConfig = { togetherClient.checkConfig() },
+                                            onCreateSession = {
+                                                togetherClient.createSession(
+                                                    hostName = currentUser?.name ?: "Host",
+                                                    trackId = activeTrack?.id,
+                                                    trackTitle = activeTrack?.title,
+                                                    trackArtist = activeTrack?.subtitle,
+                                                    trackThumbnailUrl = activeTrack?.thumbnailUrl,
+                                                    isPlaying = isPlaying,
+                                                    positionMs = (currentTimeSec * 1000.0).toLong(),
+                                                )
+                                            },
+                                            onJoinSession = { code ->
+                                                togetherClient.joinSession(
+                                                    rawCode = code,
+                                                    displayName = currentUser?.name ?: "Listener",
+                                                )
+                                            },
+                                            onLeaveSession = { togetherClient.leaveSession() },
+                                            onEndSession = { togetherClient.endSession() },
+                                            onGrantCoHost = { pid -> togetherClient.setParticipantRole(pid, "co_host") },
+                                            onRevokeCoHost = { pid -> togetherClient.setParticipantRole(pid, "listener") },
+                                            onRemoveParticipant = { pid -> togetherClient.removeParticipant(pid) },
+                                            onUnlockAudio = {
+                                                val track = activeTrack
+                                                if (usingEmbedFallback) {
+                                                    isResolvingAudio = true
+                                                    playbackError = null
+                                                    sendEmbedCommand("playVideo")
+                                                    togetherClient.refreshStateNow()
+                                                } else if (audioPlayer.src.isNotBlank()) {
+                                                    val requestId = activePlayRequestId
+                                                    isResolvingAudio = true
+                                                    audioPlayer.play().then(
+                                                        onFulfilled = {
+                                                            if (activePlayRequestId != requestId) return@then
+                                                            audioUnlockRequired = false
+                                                            playbackError = null
+                                                            if (!audioPlayer.paused && audioPlayer.readyState >= 2) {
+                                                                isResolvingAudio = false
+                                                                isPlaying = true
+                                                            }
+                                                            togetherClient.refreshStateNow()
+                                                        },
+                                                        onRejected = { err ->
+                                                            if (activePlayRequestId != requestId) return@then
+                                                            isResolvingAudio = false
+                                                            isPlaying = false
+                                                            playbackError = err?.toString() ?: "Audio unlock failed"
+                                                        },
+                                                    )
+                                                } else if (track != null) {
+                                                    playTrack(track, broadcastToSession = false)
+                                                }
+                                            },
+                                            onDismissEnded = { togetherClient.leaveSession() },
+                                            onClearError = { togetherClient.clearError() },
+                                        )
+                                    } else {
+                                        Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Text("Jam Together", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                            Text("Join a Sangeet Jam room from Android or Windows Desktop.", color = p.textSecondary, fontSize = 14.sp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (p.isLight) p.surfaceMuted else p.surfaceFill)
+                                                    .border(1.dp, p.borderEnd, RoundedCornerShape(12.dp))
+                                                    .padding(14.dp),
+                                            ) {
+                                                BasicTextField(
+                                                    value = jamRoomCode,
+                                                    onValueChange = { jamRoomCode = it.uppercase().take(12) },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(color = p.textPrimary, fontSize = 15.sp),
+                                                    cursorBrush = SolidColor(p.accentAccessible),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    decorationBox = { inner ->
+                                                        if (jamRoomCode.isEmpty()) Text("Enter Jam Room Code", color = p.textSecondary)
+                                                        inner()
+                                                    },
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        jamStatusText = if (jamRoomCode.isBlank()) "Enter a valid room code first." else "Ready for room $jamRoomCode — start playback on host."
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = p.accentAccessible, contentColor = p.onAccentAccessible),
+                                                ) { Text("Join Room") }
+                                                OutlinedButton(onClick = { jamRoomCode = ""; jamStatusText = "Not connected" }) { Text("Leave") }
+                                            }
+                                            Text(jamStatusText, color = p.highlight, fontSize = 13.sp)
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Button(
-                                                onClick = {
-                                                    jamStatusText = if (jamRoomCode.isBlank()) "Enter a valid room code first." else "Ready for room $jamRoomCode — start playback on host."
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = WebWinter.Amber, contentColor = Color.Black),
-                                            ) { Text("Join Room") }
-                                            OutlinedButton(onClick = { jamRoomCode = ""; jamStatusText = "Not connected" }) { Text("Leave") }
-                                        }
-                                        Text(jamStatusText, color = WebWinter.IceHighlight, fontSize = 13.sp)
                                     }
                                 }
 
@@ -1546,7 +2265,7 @@ private fun SangeetWebApp() {
                                         modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                                         verticalArrangement = Arrangement.spacedBy(14.dp),
                                     ) {
-                                        Text("Developers", color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                                        Text("Developers", color = p.textPrimary, fontFamily = p.displayFontFamily, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                                         WebDeveloperCard(
                                             name = WebCredits.DEV_NAME,
                                             role = WebCredits.DEV_ROLE,
@@ -1567,9 +2286,9 @@ private fun SangeetWebApp() {
                                             Text("Sangeet Repository on GitHub")
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text("Made with", color = WebWinter.TextSecondary, fontSize = 13.sp)
-                                            HeartVectorIcon(filled = true, color = WebWinter.Amber, sizeDp = 13.dp)
-                                            Text("by ${WebCredits.BRAND_NAME}", color = WebWinter.TextSecondary, fontSize = 13.sp)
+                                            Text("Made with", color = p.textSecondary, fontSize = 13.sp)
+                                            HeartVectorIcon(filled = true, color = p.accentAccessible, sizeDp = 13.dp)
+                                            Text("by ${WebCredits.BRAND_NAME}", color = p.textSecondary, fontSize = 13.sp)
                                         }
                                     }
                                 }
@@ -1577,8 +2296,9 @@ private fun SangeetWebApp() {
                         }
                     }
 
-                    // Module U4: Docked Pill-Shaped MiniPlayer on Homepage (1:1 matching reference)
-                    activeTrack?.let { track ->
+                    // Module U4: Docked Pill-Shaped MiniPlayer on Homepage (Gate OFF only)
+                    if (!v2026Enabled) {
+                        activeTrack?.let { track ->
                         WinterGlassBox(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1593,58 +2313,146 @@ private fun SangeetWebApp() {
                             ) {
                                 SafeWebArt(track.title, track.thumbnailUrl, bitmapCache, Modifier.size(48.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(track.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(playbackError ?: track.subtitle, color = if (playbackError != null) WebWinter.UnreadDot else WebWinter.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.title, color = p.textPrimary, fontFamily = p.displayFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(playbackError ?: track.subtitle, color = if (playbackError != null) p.unreadDot else p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White)
-                                        .clickable {
-                                            if (isResolvingAudio) return@clickable
-                                            if (usingEmbedFallback) {
-                                                if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                                else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                            } else if (isPlaying) {
-                                                audioPlayer.pause(); isPlaying = false
-                                            } else if (audioPlayer.src.isNotBlank()) {
-                                                audioPlayer.play(); isPlaying = true
-                                            } else {
-                                                playTrack(track)
-                                            }
-                                        },
+                                        .background(p.playCircleBg)
+                                        .clickable { togglePlayPause(track) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (isResolvingAudio) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = WebWinter.Amber, strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = p.playCircleIcon, strokeWidth = 2.dp)
                                     } else if (isPlaying) {
-                                        PauseVectorIcon(color = WebWinter.Amber, sizeDp = 15.dp)
+                                        PauseVectorIcon(color = p.playCircleIcon, sizeDp = 15.dp)
                                     } else {
-                                        PlayVectorIcon(color = WebWinter.Amber, sizeDp = 15.dp)
+                                        PlayVectorIcon(color = p.playCircleIcon, sizeDp = 15.dp)
                                     }
                                 }
                             }
                         }
+                        }
                     }
 
-                    if (isCompact) {
-                        NavigationBar(containerColor = Color(0xFF0C171C)) {
+                    if (isCompact && !v2026Enabled) {
+                        NavigationBar(containerColor = p.bottomNavBg) {
                             listOf(WebRoute.Home, WebRoute.Search, WebRoute.Library, WebRoute.Developers).forEach { route ->
                                 NavigationBarItem(
                                     selected = route == currentRoute,
                                     onClick = { currentRoute = route },
-                                    icon = { Text(route.label.take(1), color = Color.White) },
+                                    icon = { Text(route.label.take(1), color = if (route == currentRoute) p.selectedNavText else p.textSecondary) },
                                     label = { Text(route.label, fontSize = 10.sp) },
+                                    colors = NavigationBarItemDefaults.colors(),
                                 )
                             }
                         }
                     }
                 }
 
-                // Expanded Now Playing (Winter Crystal + Waveform + Lyrics + Rating + Volume + EQ)
                 val miniTrack = activeTrack
-                if (isMiniPlayerOpen && miniTrack != null) {
+                if (v2026Enabled && isMiniPlayerOpen && miniTrack != null) {
+                    val isLiked = likedItems.any { it.id == miniTrack.id }
+                    val trackRating = ratingsMap[miniTrack.id] ?: 0
+                    V2026NowPlayingScreen(
+                        track = miniTrack,
+                        isCompact = isCompact,
+                        isLiked = isLiked,
+                        trackRating = trackRating,
+                        isPlaying = isPlaying,
+                        isResolvingAudio = isResolvingAudio,
+                        usingEmbedFallback = usingEmbedFallback,
+                        playbackError = playbackError,
+                        currentTimeSec = currentTimeSec,
+                        durationSec = durationSec,
+                        showLyrics = showLyricsInPlayer,
+                        lyricsState = lyricsState,
+                        bitmapCache = bitmapCache,
+                        bottomDockInset = shellBottomInset,
+                        onCollapse = { isMiniPlayerOpen = false },
+                        onToggleLike = {
+                            val updated = if (isLiked) likedItems.filterNot { it.id == miniTrack.id } else listOf(miniTrack) + likedItems
+                            likedItems = updated
+                            saveStoredItems(LIKED_STORAGE_KEY, updated)
+                        },
+                        onRate = { star ->
+                            val updated = ratingsMap.toMutableMap().also { it[miniTrack.id] = star }
+                            ratingsMap = updated
+                            saveRatingsMap(updated)
+                        },
+                        onPrevious = { skipRelative(-1) },
+                        onTogglePlayPause = { togglePlayPause(miniTrack) },
+                        onNext = { skipRelative(+1) },
+                        onSeekToSec = { target -> seekToSec(target) },
+                        onToggleLyrics = { showLyricsInPlayer = !showLyricsInPlayer },
+                        onRetryLyrics = { retryLyrics() },
+                    )
+                }
+
+                if (v2026Enabled) {
+                    val activePillDest = when {
+                        showProfileDialog -> V2026NavDestination.Profile
+                        currentRoute == WebRoute.Home -> V2026NavDestination.Home
+                        currentRoute == WebRoute.Search -> V2026NavDestination.Search
+                        currentRoute == WebRoute.Library -> V2026NavDestination.Library
+                        else -> null
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(
+                                horizontal = tokens.dock.dockHorizontalMargin,
+                                vertical = tokens.dock.dockGap,
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(tokens.dock.dockGap),
+                    ) {
+                        activeTrack?.let { track ->
+                            V2026MiniPlayer(
+                                track = track,
+                                isPlaying = isPlaying,
+                                isResolvingAudio = isResolvingAudio,
+                                playbackError = playbackError,
+                                currentTimeSec = currentTimeSec,
+                                durationSec = durationSec,
+                                bitmapCache = bitmapCache,
+                                onOpenNowPlaying = { isMiniPlayerOpen = true },
+                                onTogglePlayPause = { togglePlayPause(track) },
+                            )
+                        }
+                        V2026BottomNavigation(
+                            activeDestination = activePillDest,
+                            profileAvatarUrl = customAvatarUrl ?: currentUser?.picture,
+                            profileInitial = (currentUser?.name ?: "S").take(1).uppercase(),
+                            bitmapCache = bitmapCache,
+                            onSelect = { dest ->
+                                isMiniPlayerOpen = false
+                                when (dest) {
+                                    V2026NavDestination.Home -> {
+                                        showProfileDialog = false
+                                        if (currentRoute != WebRoute.Home) currentRoute = WebRoute.Home
+                                    }
+                                    V2026NavDestination.Search -> {
+                                        showProfileDialog = false
+                                        if (currentRoute != WebRoute.Search) currentRoute = WebRoute.Search
+                                    }
+                                    V2026NavDestination.Library -> {
+                                        showProfileDialog = false
+                                        if (currentRoute != WebRoute.Library) currentRoute = WebRoute.Library
+                                    }
+                                    V2026NavDestination.Profile -> {
+                                        showProfileDialog = !showProfileDialog
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+
+                // Expanded Now Playing (Legacy Winter Crystal when Gate OFF)
+                if (!v2026Enabled && isMiniPlayerOpen && miniTrack != null) {
                     val isLiked = likedItems.any { it.id == miniTrack.id }
                     val trackRating = ratingsMap[miniTrack.id] ?: 0
                     val bars = remember(miniTrack.id) {
@@ -1663,7 +2471,7 @@ private fun SangeetWebApp() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Brush.verticalGradient(fallbackGradientFor(miniTrack.title) + Color(0xFF0A1418)))
+                            .background(p.nowPlayingBgBrush(miniTrack.title))
                             .padding(20.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1673,10 +2481,10 @@ private fun SangeetWebApp() {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(onClick = { isMiniPlayerOpen = false }) { BackChevronIcon(color = Color.White, sizeDp = 18.dp) }
-                            Text("PLAYING", color = WebWinter.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
+                            TextButton(onClick = { isMiniPlayerOpen = false }) { BackChevronIcon(color = p.textPrimary, sizeDp = 18.dp) }
+                            Text("PLAYING", color = p.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
                             TextButton(onClick = { showLyricsInPlayer = !showLyricsInPlayer }) {
-                                Text(if (showLyricsInPlayer) "Art" else "Lyrics", color = WebWinter.IceHighlight, fontSize = 12.sp)
+                                Text(if (showLyricsInPlayer) "Art" else "Lyrics", color = p.highlight, fontSize = 12.sp)
                             }
                         }
 
@@ -1688,15 +2496,22 @@ private fun SangeetWebApp() {
                             WinterGlassBox(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().height(260.dp)) {
                                 if (lyricsState.isLoading) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(color = WebWinter.IceHighlight)
+                                        CircularProgressIndicator(color = p.highlight)
                                     }
                                 } else if (lyricsState.isInstrumental) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text("Instrumental track — enjoy the music", color = WebWinter.IceHighlight, fontSize = 14.sp)
+                                        Text("Instrumental track — enjoy the music", color = p.highlight, fontSize = 14.sp)
+                                    }
+                                } else if (!lyricsState.errorMessage.isNullOrBlank()) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(lyricsState.errorMessage!!, color = p.unreadDot, fontSize = 14.sp)
+                                            OutlinedButton(onClick = { retryLyrics() }) { Text("Retry", fontSize = 12.sp) }
+                                        }
                                     }
                                 } else if (lyricsState.lines.isEmpty()) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text("Lyrics not available for this track", color = WebWinter.TextSecondary, fontSize = 14.sp)
+                                        Text("Lyrics not available for this track", color = p.textSecondary, fontSize = 14.sp)
                                     }
                                 } else {
                                     val activeLyricIdx = if (lyricsState.isSynced) {
@@ -1711,18 +2526,19 @@ private fun SangeetWebApp() {
                                             Text(
                                                 text = line.text,
                                                 color = when {
-                                                    !lyricsState.isSynced -> Color.White.copy(alpha = 0.88f)
-                                                    isCur -> Color.White
-                                                    idx < activeLyricIdx -> WebWinter.TextSecondary.copy(alpha = 0.45f)
-                                                    else -> WebWinter.TextSecondary.copy(alpha = 0.72f)
+                                                    !lyricsState.isSynced -> p.textPrimary.copy(alpha = 0.88f)
+                                                    isCur -> p.textPrimary
+                                                    idx < activeLyricIdx -> p.textSecondary.copy(alpha = 0.45f)
+                                                    else -> p.textSecondary.copy(alpha = 0.72f)
                                                 },
+                                                fontFamily = p.devanagariFontFamily,
                                                 fontSize = if (isCur) 18.sp else 15.sp,
                                                 fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
                                                 modifier = if (lyricsState.isSynced) Modifier.clickable { seekToSec(line.startSec) } else Modifier,
                                             )
                                         }
                                         if (lyricsState.source.isNotBlank() && lyricsState.source != "none") {
-                                            Text("Lyrics: ${lyricsState.source}", color = WebWinter.TextSecondary.copy(alpha = 0.5f), fontSize = 11.sp)
+                                            Text("Lyrics: ${lyricsState.source}", color = p.textSecondary.copy(alpha = 0.65f), fontSize = 11.sp)
                                         }
                                     }
                                 }
@@ -1735,9 +2551,9 @@ private fun SangeetWebApp() {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(miniTrack.title, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(miniTrack.title, color = p.textPrimary, fontFamily = p.displayFontFamily, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(miniTrack.subtitle, color = WebWinter.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(miniTrack.subtitle, color = p.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     VerifiedBadgeIcon(sizeDp = 13.dp)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(top = 4.dp)) {
@@ -1751,7 +2567,7 @@ private fun SangeetWebApp() {
                                         ) {
                                             StarVectorIcon(
                                                 filled = s <= trackRating,
-                                                color = if (s <= trackRating) WebWinter.Amber else WebWinter.TextSecondary,
+                                                color = if (s <= trackRating) p.accentAccessible else p.textSecondary,
                                                 sizeDp = 15.dp,
                                             )
                                         }
@@ -1759,8 +2575,8 @@ private fun SangeetWebApp() {
                                 }
                                 Text(
                                     text = if (trackRating > 0) "$trackRating/5" else "Tap to rate",
-                                    color = WebWinter.TextSecondary,
-                                    fontFamily = FontFamily.Cursive,
+                                    color = p.textSecondary,
+                                    fontFamily = p.displayFontFamily,
                                     fontSize = 13.sp,
                                 )
                             }
@@ -1774,7 +2590,7 @@ private fun SangeetWebApp() {
                             ) {
                                 HeartVectorIcon(
                                     filled = isLiked,
-                                    color = if (isLiked) WebWinter.Amber else Color.White,
+                                    color = if (isLiked) p.accentAccessible else p.textPrimary,
                                     sizeDp = 22.dp,
                                 )
                             }
@@ -1787,7 +2603,7 @@ private fun SangeetWebApp() {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(formatDuration(currentTimeSec), color = WebWinter.TextSecondary, fontSize = 11.sp)
+                            Text(formatDuration(currentTimeSec), color = p.textSecondary, fontSize = 11.sp)
                             Canvas(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1808,14 +2624,14 @@ private fun SangeetWebApp() {
                                     val y = (size.height - h) / 2f
                                     val played = (idx.toFloat() / bars.size.toFloat()) <= frac
                                     drawRoundRect(
-                                        color = if (played) WebWinter.Amber else Color.White.copy(alpha = 0.25f),
+                                        color = if (played) p.waveformPlayed else p.waveformUnplayed,
                                         topLeft = Offset(x, y),
                                         size = Size(bw, h),
                                         cornerRadius = CornerRadius(bw / 2f, bw / 2f),
                                     )
                                 }
                             }
-                            Text(if (durationSec > 0.0) formatDuration(durationSec) else "--:--", color = WebWinter.TextSecondary, fontSize = 11.sp)
+                            Text(if (durationSec > 0.0) formatDuration(durationSec) else "--:--", color = p.textSecondary, fontSize = 11.sp)
                         }
 
                         // Crystal Transport Controls (clean reference row)
@@ -1825,38 +2641,26 @@ private fun SangeetWebApp() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TextButton(onClick = { showLyricsInPlayer = !showLyricsInPlayer }) {
-                                Text(if (showLyricsInPlayer) "Art" else "Lyrics", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                                Text(if (showLyricsInPlayer) "Art" else "Lyrics", color = p.textSecondary, fontSize = 12.sp)
                             }
-                            TextButton(onClick = { skipRelative(-1) }) { PrevVectorIcon(color = Color.White, sizeDp = 20.dp) }
+                            TextButton(onClick = { skipRelative(-1) }) { PrevVectorIcon(color = p.textPrimary, sizeDp = 20.dp) }
                             WebCrystalButton(
-                                onClick = {
-                                    if (isResolvingAudio) return@WebCrystalButton
-                                    if (usingEmbedFallback) {
-                                        if (isPlaying) { sendEmbedCommand("pauseVideo"); isPlaying = false }
-                                        else { sendEmbedCommand("playVideo"); isPlaying = true }
-                                    } else if (isPlaying) {
-                                        audioPlayer.pause(); isPlaying = false
-                                    } else if (audioPlayer.src.isNotBlank()) {
-                                        audioPlayer.play(); isPlaying = true
-                                    } else {
-                                        playTrack(miniTrack)
-                                    }
-                                },
+                                onClick = { togglePlayPause(miniTrack) },
                                 size = 68.dp,
                                 isPlaying = isPlaying,
                                 trackSeed = miniTrack.id,
                             ) {
                                 if (isResolvingAudio) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = p.textPrimary, strokeWidth = 2.dp)
                                 } else if (isPlaying) {
-                                    PauseVectorIcon(color = Color.White, sizeDp = 22.dp)
+                                    PauseVectorIcon(color = p.textPrimary, sizeDp = 22.dp)
                                 } else {
-                                    PlayVectorIcon(color = Color.White, sizeDp = 22.dp)
+                                    PlayVectorIcon(color = p.textPrimary, sizeDp = 22.dp)
                                 }
                             }
-                            TextButton(onClick = { skipRelative(+1) }) { NextVectorIcon(color = Color.White, sizeDp = 20.dp) }
+                            TextButton(onClick = { skipRelative(+1) }) { NextVectorIcon(color = p.textPrimary, sizeDp = 20.dp) }
                             TextButton(onClick = { showAudioDrawerInPlayer = !showAudioDrawerInPlayer }) {
-                                EqBarsIcon(color = if (showAudioDrawerInPlayer) WebWinter.Amber else WebWinter.TextSecondary, sizeDp = 20.dp)
+                                EqBarsIcon(color = if (showAudioDrawerInPlayer) p.accentAccessible else p.textSecondary, sizeDp = 20.dp)
                             }
                         }
 
@@ -1875,22 +2679,22 @@ private fun SangeetWebApp() {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text("Volume", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Volume", color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 Slider(
                                     value = volume,
                                     onValueChange = { applyVolume(it) },
                                     valueRange = 0f..1f,
-                                    colors = SliderDefaults.colors(thumbColor = WebWinter.IceHighlight, activeTrackColor = WebWinter.Amber),
+                                    colors = SliderDefaults.colors(thumbColor = p.highlight, activeTrackColor = p.accentAccessible),
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text("${(volume * 100).toInt()}%", color = WebWinter.TextSecondary, fontSize = 12.sp)
+                                Text("${(volume * 100).toInt()}%", color = p.textSecondary, fontSize = 12.sp)
                             }
 
                             // Equalizer (only shown when user toggles EQ button)
                             WinterGlassBox(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Equalizer ($eqPresetName)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text("Equalizer ($eqPresetName)", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                         OutlinedButton(onClick = { eqEnabled = !eqEnabled }) { Text(if (eqEnabled) "EQ: ON" else "EQ: OFF") }
                                     }
                                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1899,22 +2703,22 @@ private fun SangeetWebApp() {
                                                 selected = eqPresetName == name,
                                                 onClick = { eqPresetName = name; eqBandsDb = gains; eqEnabled = true },
                                                 label = { Text(name, fontSize = 11.sp) },
-                                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = WebWinter.Amber, selectedLabelColor = Color.Black),
+                                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = p.accentAccessible, selectedLabelColor = p.onAccentAccessible),
                                             )
                                         }
                                     }
                                     eqBandsDb.forEachIndexed { idx, gain ->
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                            Text(eqFreqs[idx], color = WebWinter.TextSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
+                                            Text(eqFreqs[idx], color = p.textSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
                                             Slider(
                                                 value = gain,
                                                 onValueChange = { v -> eqPresetName = "Custom"; eqBandsDb = eqBandsDb.toMutableList().also { it[idx] = v } },
                                                 valueRange = -12f..12f,
                                                 enabled = eqEnabled,
-                                                colors = SliderDefaults.colors(thumbColor = WebWinter.Amber, activeTrackColor = WebWinter.Amber),
+                                                colors = SliderDefaults.colors(thumbColor = p.accentAccessible, activeTrackColor = p.accentAccessible),
                                                 modifier = Modifier.weight(1f).height(26.dp),
                                             )
-                                            Text("${gain.toInt()} dB", color = Color.White, fontSize = 11.sp, modifier = Modifier.width(44.dp))
+                                            Text("${gain.toInt()} dB", color = p.textPrimary, fontSize = 11.sp, modifier = Modifier.width(44.dp))
                                         }
                                     }
                                 }
@@ -1929,7 +2733,7 @@ private fun SangeetWebApp() {
                                 .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            DownChevronIcon(color = WebWinter.TextSecondary, sizeDp = 20.dp)
+                            DownChevronIcon(color = p.textSecondary, sizeDp = 20.dp)
                         }
                     }
                 }
@@ -1947,18 +2751,19 @@ private fun WebDeveloperCard(
     igHandle: String?,
     igUrl: String?,
 ) {
+    val p = LocalWebPalette.current
     WinterGlassBox(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
-                    modifier = Modifier.size(46.dp).clip(CircleShape).background(WebWinter.AmberBrush),
+                    modifier = Modifier.size(46.dp).clip(CircleShape).background(p.accentBrush),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(name.take(1).uppercase(), color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(name.take(1).uppercase(), color = p.onAccent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
                 Column {
-                    Text(name, color = Color.White, fontFamily = FontFamily.Cursive, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(role.uppercase(), color = WebWinter.IceHighlight, fontSize = 11.sp, letterSpacing = 1.2.sp)
+                    Text(name, color = p.textPrimary, fontFamily = p.displayFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(role.uppercase(), color = p.highlight, fontSize = 11.sp, letterSpacing = 1.2.sp)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1983,19 +2788,20 @@ private fun TrackGridSection(
     onTrackClick: (WebMediaItem, List<WebMediaItem>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val p = LocalWebPalette.current
     when (feedState) {
         is WebFeedState.Loading -> Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = WebWinter.IceHighlight)
+            CircularProgressIndicator(color = p.highlight)
         }
         is WebFeedState.Empty -> Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(feedState.message, color = WebWinter.TextSecondary)
+            Text(feedState.message, color = p.textSecondary)
         }
         is WebFeedState.Error -> Column(
             modifier = modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(feedState.message, color = WebWinter.UnreadDot)
+            Text(feedState.message, color = p.unreadDot)
             Button(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
         }
         is WebFeedState.Loaded -> {
@@ -2010,14 +2816,15 @@ private fun TrackGridSection(
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (isActive) WebWinter.GlassFill else WebWinter.GlassMuted)
+                            .background(if (isActive) p.selectedNavBg else p.surfaceMuted)
+                            .border(1.dp, if (isActive) p.chipSelectedBorder else p.borderEnd, RoundedCornerShape(16.dp))
                             .clickable { onTrackClick(item, feedState.items) }
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SafeWebArt(item.title, item.thumbnailUrl, bitmapCache, Modifier.fillMaxWidth().aspectRatio(1f))
-                        Text(item.title, color = if (isActive) WebWinter.Amber else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitle, color = WebWinter.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, color = if (isActive) p.accentAccessible else p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

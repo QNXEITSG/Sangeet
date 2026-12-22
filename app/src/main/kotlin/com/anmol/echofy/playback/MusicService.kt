@@ -405,6 +405,7 @@ class MusicService :
     )
     private var togetherServer: com.anmol.echofy.together.TogetherServer? = null
     private var togetherOnlineHost: com.anmol.echofy.together.TogetherOnlineHost? = null
+    private var supabaseOnlineBridge: com.anmol.echofy.together.SupabaseTogetherOnlineBridge? = null
     private var togetherClient: com.anmol.echofy.together.TogetherClient? = null
     private var togetherBroadcastJob: Job? = null
     private var togetherOnlineConnectJob: Job? = null
@@ -2103,16 +2104,32 @@ class MusicService :
             togetherIsOnlineSession = true
 
             val baseUrl = com.anmol.echofy.together.TogetherOnlineEndpoint.baseUrlOrNull(dataStore)
-            if (baseUrl == null) {
-                scope.launch(SilentHandler) {
-                    togetherSessionState.value =
-                        com.anmol.echofy.together.TogetherSessionState.Error(
-                            message = getString(R.string.together_online_not_configured),
-                            recoverable = true,
-                        )
-                }
-                return@launch
-            }
+            val hostName = displayName.trim().ifBlank { getString(R.string.app_name) }
+            val bridge = com.anmol.echofy.together.SupabaseTogetherOnlineBridge(
+                scope = ioScope,
+                onSessionState = { nextState ->
+                    scope.launch(SilentHandler) { togetherSessionState.value = nextState }
+                },
+                onRemoteRoomState = { remote ->
+                    ioScope.launch(SilentHandler) { applyRemoteRoomState(remote) }
+                },
+                onNotice = { msg -> showTogetherNotice(msg, key = "TOGETHER_ONLINE_NOTICE") },
+                provideLocalState = {
+                    buildTogetherRoomState(sessionId = "online", hostId = togetherHostId)
+                },
+            )
+            supabaseOnlineBridge = bridge
+            bridge.startHost(baseUrl = baseUrl, displayName = hostName, settings = settings)
+            return@launch
+        }
+    }
+
+    private fun startTogetherOnlineHostLegacyUnused(
+        displayName: String,
+        settings: com.anmol.echofy.together.TogetherRoomSettings,
+    ) {
+        ioScope.launch(SilentHandler) {
+            val baseUrl = com.anmol.echofy.together.TogetherOnlineEndpoint.baseUrlOrNull(dataStore)
 
             val togetherToken =
                 BuildConfig.TOGETHER_BEARER_TOKEN.trim().takeIf { it.isNotBlank() }
@@ -2424,16 +2441,31 @@ class MusicService :
             togetherIsOnlineSession = true
 
             val baseUrl = com.anmol.echofy.together.TogetherOnlineEndpoint.baseUrlOrNull(dataStore)
-            if (baseUrl == null) {
-                scope.launch(SilentHandler) {
-                    togetherSessionState.value =
-                        com.anmol.echofy.together.TogetherSessionState.Error(
-                            message = getString(R.string.together_online_not_configured),
-                            recoverable = true,
-                        )
-                }
-                return@launch
-            }
+            val bridge = com.anmol.echofy.together.SupabaseTogetherOnlineBridge(
+                scope = ioScope,
+                onSessionState = { nextState ->
+                    scope.launch(SilentHandler) { togetherSessionState.value = nextState }
+                },
+                onRemoteRoomState = { remote ->
+                    ioScope.launch(SilentHandler) { applyRemoteRoomState(remote) }
+                },
+                onNotice = { msg -> showTogetherNotice(msg, key = "TOGETHER_ONLINE_NOTICE") },
+                provideLocalState = {
+                    buildTogetherRoomState(sessionId = trimmedCode, hostId = togetherHostId)
+                },
+            )
+            supabaseOnlineBridge = bridge
+            bridge.joinRoom(baseUrl = baseUrl, code = trimmedCode, displayName = displayName)
+            return@launch
+        }
+    }
+
+    private fun joinTogetherOnlineLegacyUnused(
+        trimmedCode: String,
+        displayName: String,
+    ) {
+        ioScope.launch(SilentHandler) {
+            val baseUrl = com.anmol.echofy.together.TogetherOnlineEndpoint.baseUrlOrNull(dataStore)
 
             val togetherToken =
                 BuildConfig.TOGETHER_BEARER_TOKEN.trim().takeIf { it.isNotBlank() }
@@ -2687,10 +2719,18 @@ class MusicService :
     }
 
     fun kickTogetherParticipant(participantId: String, reason: String? = null) {
+        supabaseOnlineBridge?.let { bridge ->
+            bridge.removeParticipant(participantId)
+            return
+        }
         val onlineHost = togetherOnlineHost ?: return
         ioScope.launch(SilentHandler) {
             onlineHost.kickParticipant(participantId, reason)
         }
+    }
+
+    fun setTogetherParticipantCoHost(participantId: String, grant: Boolean) {
+        supabaseOnlineBridge?.setParticipantCoHost(participantId, grant)
     }
 
     fun banTogetherParticipant(participantId: String, reason: String? = null) {
@@ -3090,6 +3130,11 @@ class MusicService :
             togetherClient?.disconnect()
         } catch (_: Exception) {}
         togetherClient = null
+
+        try {
+            supabaseOnlineBridge?.stop(callLeaveApi = true)
+        } catch (_: Exception) {}
+        supabaseOnlineBridge = null
 
         try {
             togetherOnlineHost?.disconnect()
@@ -3800,7 +3845,7 @@ class MusicService :
             updateEchofyWidgetState(
                 context = this@MusicService,
                 title = currentMetadata?.title ?: "Not Playing",
-                artist = currentMetadata?.artists?.joinToString(", ") { it.name } ?: "Echofy",
+                artist = currentMetadata?.artists?.joinToString(", ") { it.name } ?: "Sangeet",
                 isPlaying = isPlaying,
                 thumbnailUrl = currentMetadata?.thumbnailUrl
             )
