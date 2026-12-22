@@ -3845,7 +3845,7 @@ class MusicService :
             updateEchofyWidgetState(
                 context = this@MusicService,
                 title = currentMetadata?.title ?: "Not Playing",
-                artist = currentMetadata?.artists?.joinToString(", ") { it.name } ?: "Echofy",
+                artist = currentMetadata?.artists?.joinToString(", ") { it.name } ?: "Sangeet",
                 isPlaying = isPlaying,
                 thumbnailUrl = currentMetadata?.thumbnailUrl
             )
