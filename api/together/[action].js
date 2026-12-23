@@ -560,27 +560,32 @@ function resolveAction(req) {
 }
 
 export default async function handler(req, res) {
-  const action = resolveAction(req);
-  switch (action) {
-    case "config":
-      return handleConfig(req, res);
-    case "create":
-      return handleCreate(req, res);
-    case "join":
-      return handleJoin(req, res);
-    case "state":
-      return handleState(req, res);
-    case "sync":
-      return handleSync(req, res);
-    case "permission":
-      return handlePermission(req, res);
-    case "leave":
-      return handleLeave(req, res);
-    case "end":
-      return handleEnd(req, res);
-    default:
-      setCors(res, "GET, POST, OPTIONS");
-      if (req.method === "OPTIONS") return res.status(204).end();
-      return res.status(404).json({ error: "Unknown Listen Together endpoint." });
+  try {
+    const action = resolveAction(req);
+    switch (action) {
+      case "config":
+        return await handleConfig(req, res);
+      case "create":
+        return await handleCreate(req, res);
+      case "join":
+        return await handleJoin(req, res);
+      case "state":
+        return await handleState(req, res);
+      case "sync":
+        return await handleSync(req, res);
+      case "permission":
+        return await handlePermission(req, res);
+      case "leave":
+        return await handleLeave(req, res);
+      case "end":
+        return await handleEnd(req, res);
+      default:
+        setCors(res, "GET, POST, OPTIONS");
+        if (req.method === "OPTIONS") return res.status(204).end();
+        return res.status(404).json({ error: "Unknown Listen Together endpoint." });
+    }
+  } catch (err) {
+    setCors(res, "GET, POST, OPTIONS");
+    return res.status(500).json({ error: err?.message || "Internal server error" });
   }
 }

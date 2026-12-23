@@ -52,9 +52,7 @@ import kotlinx.browser.window
 import org.w3c.dom.HTMLAnchorElement
 
 private const val ANDROID_APK_DOWNLOAD_URL =
-    "https://aw431nh1z39xogaf.public.blob.vercel-storage.com/Sangeet-Android.apk?download=1"
-private const val WINDOWS_EXE_DOWNLOAD_URL =
-    "https://aw431nh1z39xogaf.public.blob.vercel-storage.com/Sangeet-Windows.exe?download=1"
+    "https://github.com/QNXEITSG/Sangeet/releases/latest/download/Sangeet-Android.apk"
 
 private fun triggerAppDownload(url: String, filename: String) {
     try {
@@ -90,7 +88,6 @@ fun V2026ProfileScreen(
 ) {
     val tokens = LocalSangeet2026Tokens.current
     val c = tokens.colors
-    var showPlatformDialog by remember { mutableStateOf(false) }
     val t = tokens.typography
     val s = tokens.spacing
     val sh = tokens.shapes
@@ -391,16 +388,18 @@ fun V2026ProfileScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text("Download Sangeet App", color = c.textPrimary, style = t.title)
+                        Text("Download Sangeet for Android", color = c.textPrimary, style = t.title)
                         Text(
-                            "Install the native app on Android or Windows.",
+                            "Install the native Sangeet app on Android devices.",
                             color = c.textSecondary,
                             style = t.body,
                         )
                     }
                 }
                 Button(
-                    onClick = { showPlatformDialog = true },
+                    onClick = {
+                        triggerAppDownload(ANDROID_APK_DOWNLOAD_URL, "Sangeet-Android.apk")
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = c.brandAccessible,
                         contentColor = c.onBrandAccessible,
@@ -408,74 +407,12 @@ fun V2026ProfileScreen(
                     shape = RoundedCornerShape(sh.pill),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
-                    Text("Download App", style = t.label)
+                    Text("Download Sangeet for Android", style = t.label)
                 }
             }
 
             Spacer(modifier = Modifier.height(bottomInsetDp.dp))
         }
-    }
-
-    if (showPlatformDialog) {
-        AlertDialog(
-            onDismissRequest = { showPlatformDialog = false },
-            containerColor = c.surface,
-            titleContentColor = c.textPrimary,
-            textContentColor = c.textSecondary,
-            shape = RoundedCornerShape(sh.card),
-            title = {
-                Text("Choose Your Platform", color = c.textPrimary, style = t.title)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(sh.card))
-                            .background(c.surfaceSubtle)
-                            .border(1.dp, c.outline, RoundedCornerShape(sh.card))
-                            .clickable {
-                                showPlatformDialog = false
-                                triggerAppDownload(ANDROID_APK_DOWNLOAD_URL, "Sangeet-Android.apk")
-                            }
-                            .padding(s.md),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("Android — Download APK", color = c.textPrimary, style = t.label)
-                        Text(
-                            "Install Sangeet directly on Android devices (ARM64 APK, ~48 MB).",
-                            color = c.textSecondary,
-                            style = t.body,
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(sh.card))
-                            .background(c.surfaceSubtle)
-                            .border(1.dp, c.outline, RoundedCornerShape(sh.card))
-                            .clickable {
-                                showPlatformDialog = false
-                                triggerAppDownload(WINDOWS_EXE_DOWNLOAD_URL, "Sangeet-Windows.exe")
-                            }
-                            .padding(s.md),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("Windows — Download EXE", color = c.textPrimary, style = t.label)
-                        Text(
-                            "Desktop installer for Windows 10/11 64-bit (EXE, ~119 MB).",
-                            color = c.textSecondary,
-                            style = t.body,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPlatformDialog = false }) {
-                    Text("Close", color = c.textSecondary, style = t.label)
-                }
-            },
-        )
     }
 }
 
